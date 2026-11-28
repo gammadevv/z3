@@ -31,7 +31,7 @@ import { COVER_SCHEME, coverUrl } from '../../src/lib/covers';
 import { createVFS, type VFS } from '../lib/vfs';
 import { getConfig, saveConfig } from '../lib/config';
 import { invalidatePoToken, mintPoToken } from '../lib/potoken';
-import { downloadWithYtDlp, readYoutubeCookies } from '../lib/yt-dlp';
+import { downloadWithYtDlp, readYoutubeCookies, YoutubeCookiesError } from '../lib/yt-dlp';
 import { findBrowserProfiles } from '../lib/browser-profiles';
 import { MetadataStore, embedMp4Tags, readAudioTags, type IndexRecord } from '../lib/metadata';
 import { buildMuzzaBackup, parseMuzzaBackup, readMuzzaEventsFromDb, type MuzzaEvent } from '../lib/muzza';
@@ -351,12 +351,22 @@ async function webStreamToBuffer(stream: ReadableStream<Uint8Array>): Promise<Bu
 
 async function fetchYoutubeAudio(videoId: string, quality: AudioQuality): Promise<Buffer> {
     const { youtubeCookiesFile, youtubeBrowserProfileId } = getConfig();
-    if (youtubeBrowserProfileId) {
-        const profile = (await findBrowserProfiles()).find(({ id }) => id === youtubeBrowserProfileId);
-        if (!profile) throw new Error('The selected browser profile is unavailable. Choose a profile or cookies file in Settings.');
-        return downloadWithYtDlp(videoId, quality, { cookiesFile: null, browserProfile: profile.ytDlpSource });
+    const downloadAsGuest = () => downloadWithYtDlp(videoId, quality, { cookiesFile: null });
+    let cookieError: YoutubeCookiesError | undefined;
+    try {
+        if (youtubeBrowserProfileId) {
+            const profile = (await findBrowserProfiles()).find(({ id }) => id === youtubeBrowserProfileId);
+            if (!profile) throw new YoutubeCookiesError('The selected browser profile is unavailable. Choose a profile or cookies file in Settings.');
+            return await downloadWithYtDlp(videoId, quality, { cookiesFile: null, browserProfile: profile.ytDlpSource });
+        }
+        if (youtubeCookiesFile) return await downloadWithYtDlp(videoId, quality, { cookiesFile: youtubeCookiesFile });
+    } catch (error) {
+        if (!(error instanceof YoutubeCookiesError)) throw error;
+        cookieError = error;
+        // A stale or locked cookie source must not block public tracks.
+        try { return await downloadAsGuest(); }
+        catch { /* Try the built-in player before reporting the cookie error. */ }
     }
-    if (youtubeCookiesFile) return downloadWithYtDlp(videoId, quality, { cookiesFile: youtubeCookiesFile });
 
     try {
         await init();
@@ -371,7 +381,8 @@ async function fetchYoutubeAudio(videoId: string, quality: AudioQuality): Promis
         } catch {
             /* fall through to yt-dlp */
         }
-        return downloadWithYtDlp(videoId, quality, { cookiesFile: null });
+        if (cookieError) throw cookieError;
+        return downloadAsGuest();
     }
 }
 

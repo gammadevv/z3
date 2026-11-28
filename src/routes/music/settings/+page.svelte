@@ -210,7 +210,7 @@
         <h2><Icon name="play" /> YouTube</h2>
         <div class="card block">
             <div class="yt-head">
-                <p class="muted">Import YouTube cookies from a detected browser profile or choose a Netscape <code>cookies.txt</code> file for playback and downloads.</p>
+                <p class="muted">Use browser cookies or a Netscape <code>cookies.txt</code> file for playback and downloads. If the cookies fail, Zeta tries public playback.</p>
                 <button class="btn" disabled={loadingBrowserProfiles} onclick={refreshBrowserProfiles}>
                     <Icon name="refresh-cw" /> Refresh browsers
                 </button>

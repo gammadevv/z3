@@ -17,10 +17,15 @@ async function runDownloader(script, verify) {
         const module = new URL('../electron/lib/yt-dlp.ts', import.meta.url).href;
         const { stdout } = await promisify(execFile)(process.execPath, [
             '--experimental-strip-types', '--input-type=module', '-e', `
-            import { downloadWithYtDlp } from ${JSON.stringify(module)};
-            process.stdout.write(await downloadWithYtDlp('ujUUZpognrY', 'best', {
-                cookiesFile: null, browserProfile: ${JSON.stringify(profile)},
-            }));
+            import { downloadWithYtDlp, YoutubeCookiesError } from ${JSON.stringify(module)};
+            try {
+                process.stdout.write(await downloadWithYtDlp('ujUUZpognrY', 'best', {
+                    cookiesFile: null, browserProfile: ${JSON.stringify(profile)},
+                }));
+            } catch (error) {
+                if (!(error instanceof YoutubeCookiesError)) throw error;
+                process.stdout.write('cookie error: ' + error.message);
+            }
         `,
         ], { env: { ...process.env, HOME: home, PATH: '/usr/bin:/bin', ZETA_TEST_ARGS_LOG: argsLog } });
         await verify({ stdout, profile, argsLog });
@@ -65,5 +70,17 @@ test('a legacy YouTube solver crash retries with the same browser profile', {
             '--extractor-args', 'youtube:player_js_variant=tv',
             ...firstArgs.slice(-2),
         ]);
+    });
+});
+
+test('an unreadable browser session is reported as a cookie error without the raw downloader output', {
+    skip: process.platform === 'win32',
+}, async () => {
+    await runDownloader(`
+        printf '%s\\n' 'ERROR: failed to load cookies: /private/browser/Cookies' >&2
+        exit 1
+    `, ({ stdout }) => {
+        assert.match(stdout, /^cookie error: yt-dlp could not read the selected browser/);
+        assert.doesNotMatch(stdout, /\/private\/browser/);
     });
 });
