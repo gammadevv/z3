@@ -333,12 +333,12 @@ class SettingsStore {
         }
     }
 
-    busyOnlinePlaylist = $state<false | "spotify" | "youtube">(false);
+    busyOnlinePlaylist = $state<false | "csv" | "link">(false);
 
     /** Import a Spotify CSV exported from Exportify. */
     async importSpotifyPlaylist() {
         if (this.busyOnlinePlaylist) return;
-        this.busyOnlinePlaylist = "spotify";
+        this.busyOnlinePlaylist = "csv";
         try {
             const result = await client.spotifyPlaylistImport();
             if (!result) return;
@@ -352,15 +352,15 @@ class SettingsStore {
         }
     }
 
-    /** Import a public YouTube playlist URL. */
-    async importYoutubePlaylist(url: string) {
+    async importPlaylistLink(url: string) {
         if (this.busyOnlinePlaylist) return;
-        this.busyOnlinePlaylist = "youtube";
+        this.busyOnlinePlaylist = "link";
         try {
-            const result = await client.youtubePlaylistImport(url);
+            const isSpotify = new URL(url.trim()).hostname === "open.spotify.com";
+            const result = isSpotify ? await client.spotifyPlaylistImportUrl(url) : await client.youtubePlaylistImport(url);
             await libraryState.refresh();
             const skipped = result.skipped ? ` (${result.skipped} tracks skipped)` : "";
-            toasts.success(`Imported ${result.imported} YouTube tracks as “${result.playlist.name}”${skipped}.`);
+            toasts.success(`Imported ${result.imported} tracks as “${result.playlist.name}”${skipped}.`);
         } catch (err) {
             toasts.error(err);
         } finally {

@@ -35,19 +35,21 @@
 
     function importMenu(e: MouseEvent) {
         ui.openMenu(e, [
-            { label: "Import M3U playlist…", icon: "list-music", action: () => settingsState.importM3uPlaylist() },
-            { label: "Import Spotify CSV…", icon: "list-music", action: () => settingsState.importSpotifyPlaylist() },
             {
-                label: "Import YouTube playlist…",
+                label: "Import playlist link…",
                 icon: "list-music",
                 action: async () => {
-                    const url = await ui.prompt("Import YouTube playlist", {
-                        placeholder: "https://www.youtube.com/playlist?list=…",
+                    const url = await ui.prompt("Import playlist link", {
+                        placeholder: "Spotify or YouTube playlist URL",
                         confirmLabel: "Import",
                     });
-                    if (url) await settingsState.importYoutubePlaylist(url);
+                    if (url) await settingsState.importPlaylistLink(url);
                 },
             },
+            ...(!isAndroid ? [
+                { label: "Import M3U playlist…", icon: "list-music" as const, action: () => settingsState.importM3uPlaylist() },
+                { label: "Import Spotify CSV…", icon: "list-music" as const, action: () => settingsState.importSpotifyPlaylist() },
+            ] : []),
         ]);
     }
 
@@ -94,9 +96,10 @@
             </p>
         </div>
         <div class="head-actions">
-            {#if !isAndroid}
-                <button class="btn" onclick={importMenu}><Icon name="download" /> Import playlist</button>
-            {/if}
+            <button class="btn" onclick={importMenu} disabled={settingsState.busyOnlinePlaylist !== false}>
+                {#if settingsState.busyOnlinePlaylist}<span class="spin"><Icon name="loader-circle" /></span>{:else}<Icon name="download" />{/if}
+                Import playlist
+            </button>
             <button class="btn btn-primary" onclick={() => createPlaylistWith()}><Icon name="plus" /> New playlist</button>
         </div>
     </header>

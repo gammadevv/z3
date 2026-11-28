@@ -68,6 +68,7 @@ const MUSIC_ROUTES = [
     'muzzaImportFrom',
     'm3uImportFrom',
     'spotifyPlaylistImportFrom',
+    'spotifyPlaylistImportUrl',
     'youtubePlaylistImport',
     'statsRecordEvent',
     'statsSummary',

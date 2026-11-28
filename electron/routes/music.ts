@@ -40,10 +40,11 @@ import {
 } from '../../src/lib/zeta-backup';
 import { StatsStore } from '../lib/stats';
 import { captureImportFiles, importCheckpointTime, saveImportCheckpoint, undoImportCheckpoint } from '../lib/import-checkpoint';
-import { comparableText, lyricsfileToLrc } from '../lib/lyricsfile';
+import { lyricsfileToLrc } from '../lib/lyricsfile';
 import { routes as scrobbling } from '../lib/scrobbling';
 import { musicText, youtubeArtistNames, youtubeArtists } from '../../src/lib/music-metadata';
-import { parseExportifyCsv } from '../../src/lib/playlist-import';
+import { parseExportifyCsv, type ExportifyTrack } from '../../src/lib/playlist-import';
+import { fetchSpotifyPlaylist, resolveSpotifyTracks } from '../../src/lib/spotify-playlist-import';
 import { fetchYoutubePlaylist } from '../../src/lib/youtube-playlist-import';
 import { chooseAudioFormat, isAudioQuality, MAX_BITRATE_KBPS, type AudioQuality } from '../../src/lib/audio-quality';
 import {
@@ -1064,6 +1065,12 @@ async function fetchSyncedLyricsPython(query: string): Promise<string | null> {
 /* -------------------------------------------------------------------------- */
 /*                                   routes                                   */
 /* -------------------------------------------------------------------------- */
+
+async function matchSpotifyTracks(tracks: ExportifyTrack[]) {
+    await ensureStorage();
+    const downloaded = new Set((await metadata.all()).filter(({ file }) => file).map(({ id }) => id));
+    return resolveSpotifyTracks(tracks, (query) => searchMusicSongs(async () => (await init(), yt.music), downloaded, query, 'yt'));
+}
 
 export const routes = {
     ...scrobbling,
@@ -2124,67 +2131,17 @@ export const routes = {
         const tracks = parseExportifyCsv(readFileSync(source, 'utf8'));
         if (!tracks.length) throw new Error('The Exportify CSV contains no tracks.');
 
-        const limit = 500;
-        const selected = tracks.slice(0, limit);
-        const downloaded = new Set((await metadata.all()).filter((record) => record.file).map((record) => record.id));
-        const songs: (Song | null)[] = new Array(selected.length).fill(null);
-        const matchCache = new Map<string, Song | null>();
-        let next = 0;
-        let skipped = Math.max(0, tracks.length - selected.length);
-
-        const resolveTrack = async (track: (typeof selected)[number]): Promise<Song | null> => {
-            const cacheKey = `${comparableText(track.title)}:${track.artists.map(comparableText).sort().join('|')}`;
-            if (matchCache.has(cacheKey)) return matchCache.get(cacheKey) ?? null;
-
-            const query = [track.title, track.artists.join(' '), track.album].filter(Boolean).join(' ');
-            const result = await yt.music.search(query, { type: 'song' });
-            const candidates = (result.songs?.contents ?? [])
-                .map((item: any) => ytToSong(item, downloaded))
-                .filter((song: Song | null): song is Song => song !== null)
-                .map((song: Song) => {
-                    const titleMatches = comparableText(song.title) === comparableText(track.title);
-                    const artistMatches = song.artists.some((artist) => {
-                        const candidate = comparableText(artist.name);
-                        return track.artists.some((name) => {
-                            const sourceArtist = comparableText(name);
-                            return candidate === sourceArtist || candidate.includes(sourceArtist) || sourceArtist.includes(candidate);
-                        });
-                    });
-                    if (!titleMatches || !artistMatches) return { song, score: -1 };
-
-                    const albumScore = track.album && comparableText(song.album?.title ?? '') === comparableText(track.album) ? 2 : 0;
-                    const durationScore = track.durationSeconds && song.duration
-                        ? Math.max(0, 1 - Math.abs(track.durationSeconds - song.duration) / Math.max(track.durationSeconds, song.duration))
-                        : 0;
-                    return { song, score: 10 + albumScore + durationScore };
-                })
-                .filter((candidate: { song: Song; score: number }) => candidate.score >= 10)
-                .sort((a: { score: number }, b: { score: number }) => b.score - a.score);
-            const match = candidates[0]?.song ?? null;
-            matchCache.set(cacheKey, match);
-            return match;
-        };
-
-        await Promise.all(Array.from({ length: Math.min(4, selected.length) }, async () => {
-            while (next < selected.length) {
-                const index = next++;
-                try {
-                    songs[index] = await resolveTrack(selected[index]);
-                    if (!songs[index]) skipped++;
-                } catch (error) {
-                    console.warn(`[Spotify playlist import] Could not match "${selected[index].title}":`, error);
-                    skipped++;
-                }
-            }
-        }));
-
-        const importedSongs = songs.filter((song): song is Song => song !== null);
-        if (!importedSongs.length) throw new Error('No Spotify tracks could be matched to playable YouTube Music songs.');
-
+        const { songs, skipped } = await matchSpotifyTracks(tracks);
         const playlistName = basename(source, extname(source)).trim() || 'Spotify playlist';
-        const playlist = await routes.musicPlaylistCreate(playlistName);
-        await writePlaylist(playlist.id, importedSongs, await readPlaylistMeta(playlist.id));
-        return { playlist: await readPlaylistFile(playlist.id), imported: importedSongs.length, skipped };
+        const playlist = await routes.musicPlaylistSave(playlistName, songs);
+        return { playlist, imported: playlist.tracks.length, skipped };
+    },
+
+    async spotifyPlaylistImportUrl(url: string): Promise<{ playlist: Playlist; imported: number; skipped: number }> {
+        const input = await fetchSpotifyPlaylist(url);
+        const { songs, skipped } = await matchSpotifyTracks(input.tracks);
+        const playlist = await routes.musicPlaylistSave(input.name, songs);
+        return { playlist, imported: playlist.tracks.length, skipped: input.skipped + skipped };
     },
 
     async youtubePlaylistImport(url: string): Promise<{ playlist: Playlist; imported: number; skipped: number }> {

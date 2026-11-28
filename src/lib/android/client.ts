@@ -439,6 +439,13 @@ export const androidClient: Routes = {
     muzzaExportTo: unsupported, muzzaImportFrom: unsupported,
     m3uImport: unsupported, m3uImportFrom: unsupported, spotifyPlaylistImport: unsupported,
     spotifyPlaylistImportFrom: unsupported,
+    async spotifyPlaylistImportUrl(url) {
+        const data = await storage.snapshot();
+        const downloaded = new Set(Object.values(data.songs).filter((entry) => entry.file).map(({ song }) => song.id));
+        const { name, songs, skipped } = await providers.spotifyPlaylist(url, downloaded);
+        const playlist = await androidClient.musicPlaylistSave(name, songs);
+        return { playlist, imported: playlist.tracks.length, skipped };
+    },
     async youtubePlaylistImport(url) {
         const { songs } = await storage.snapshot();
         const downloaded = new Set(Object.values(songs).filter(({ file }) => file).map(({ song }) => song.id));

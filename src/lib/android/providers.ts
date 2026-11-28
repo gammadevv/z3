@@ -17,6 +17,7 @@ import {
 } from '../music-catalog';
 import { fetchLrclib } from '../../../electron/lib/lyricsfile';
 import { fetchYoutubePlaylist } from '../youtube-playlist-import';
+import { fetchSpotifyPlaylist, resolveSpotifyTracks } from '../spotify-playlist-import';
 
 // Use the native HTTP API explicitly for YouTube: Request/Headers in a WebView
 // otherwise discard the Origin/User-Agent headers the service expects.
@@ -110,6 +111,17 @@ export async function radio(seed: Song, exclude: string[] = [], downloaded = new
 
 export async function youtubePlaylist(url: string, downloaded: Set<string>) {
     return fetchYoutubePlaylist(url, downloaded, async (id) => (await yt()).getPlaylist(id), async (id) => (await yt()).music.getPlaylist(id));
+}
+
+export async function spotifyPlaylist(url: string, downloaded: Set<string>) {
+    const input = await fetchSpotifyPlaylist(url, async (page) => {
+        const response = await CapacitorHttp.get({ url: page, responseType: 'text', connectTimeout: 10_000, readTimeout: 15_000 });
+        if (response.status !== 200 || typeof response.data !== 'string') throw new Error('Could not load the Spotify playlist.');
+        return response.data;
+    });
+    const matched = await resolveSpotifyTracks(input.tracks,
+        (query) => searchMusicSongs(async () => (await yt()).music, downloaded, query, 'yt'));
+    return { name: input.name, songs: matched.songs, skipped: input.skipped + matched.skipped };
 }
 
 export async function searchExtras(query: string, provider: MusicProvider): Promise<SearchExtras> {

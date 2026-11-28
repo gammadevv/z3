@@ -66,7 +66,7 @@
     }
 
     let draft = $state("");
-    let youtubePlaylistUrl = $state("");
+    let playlistUrl = $state("");
     let initialised = $state(false);
 
     $effect(() => {
@@ -430,7 +430,7 @@
                     onclick={() => settingsState.importSpotifyPlaylist()}
                     disabled={settingsState.busyOnlinePlaylist !== false}
                 >
-                    {#if settingsState.busyOnlinePlaylist === "spotify"}<span class="spin"><Icon name="loader-circle" /></span>{:else}<Icon name="list-music" />{/if}
+                    {#if settingsState.busyOnlinePlaylist === "csv"}<span class="spin"><Icon name="loader-circle" /></span>{:else}<Icon name="list-music" />{/if}
                     Import Spotify CSV
                 </button>
             </div>
@@ -463,21 +463,21 @@
     {/if}
 
     <section class="group">
-        <h2><Icon name="list-music" /> YouTube playlist import</h2>
+        <h2><Icon name="list-music" /> Playlist links</h2>
         <div class="card block">
-            <p class="muted">Paste a public or unlisted playlist link from YouTube or YouTube Music.</p>
+            <p class="muted">Paste a public Spotify playlist link or a public or unlisted YouTube playlist link.</p>
             <form class="dir-row" onsubmit={(event) => {
                 event.preventDefault();
-                void settingsState.importYoutubePlaylist(youtubePlaylistUrl);
+                void settingsState.importPlaylistLink(playlistUrl);
             }}>
-                <input class="input" type="url" aria-label="YouTube playlist URL"
-                    spellcheck="false" autocomplete="off" bind:value={youtubePlaylistUrl}
-                    placeholder="https://www.youtube.com/playlist?list=..." />
-                <button class="btn" type="submit" disabled={!youtubePlaylistUrl.trim() || settingsState.busyOnlinePlaylist !== false}>
-                    {#if settingsState.busyOnlinePlaylist === "youtube"}
+                <input class="input" type="url" aria-label="Playlist URL"
+                    spellcheck="false" autocomplete="off" bind:value={playlistUrl}
+                    placeholder="https://open.spotify.com/playlist/…" />
+                <button class="btn" type="submit" disabled={!playlistUrl.trim() || settingsState.busyOnlinePlaylist !== false}>
+                    {#if settingsState.busyOnlinePlaylist === "link"}
                         <span class="spin"><Icon name="loader-circle" /></span>
                     {:else}<Icon name="list-music" />{/if}
-                    Import YouTube playlist
+                    Import playlist
                 </button>
             </form>
         </div>
