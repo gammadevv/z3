@@ -2,8 +2,8 @@ import {
     ActionRowBuilder, AttachmentBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, InteractionContextType,
     LabelBuilder, MessageFlags, ModalBuilder, PermissionFlagsBits, TextInputBuilder, TextInputStyle, escapeMarkdown,
 } from 'discord.js';
-import { transport } from './commands.mjs';
-import { periods, profileUrl, services } from './scrobbling.mjs';
+import { retiredCommands, transport } from './commands.mjs';
+import { listenBrainzProfileUrl, periods } from './scrobbling.mjs';
 import { BotError, matchDevices, wayshipConnectUrl } from './wayship.mjs';
 
 const CONNECT_BUTTON = 'zeta:wayship:open';
@@ -96,82 +96,73 @@ function tokenModal() {
         .addLabelComponents(new LabelBuilder().setLabel('New Wayship app token').setTextInputComponent(token));
 }
 
-function playbackLabel({ name, result: { playback } }, shareCard = false) {
-    if (!playback.track) return card('Nothing playing', `No track is loaded on **${clean(name)}**.`);
+function playbackLabel({ result: { playback } }) {
+    if (!playback.track) return card('Nothing playing', 'No track is loaded on the selected Zeta device.');
     const verb = { playing: 'Now playing', paused: 'Paused', loading: 'Loading' }[playback.phase] ?? 'Current track';
-    if (shareCard) {
-        const duration = playback.duration || playback.track.duration || 0;
-        const position = duration > 0 ? Math.min(duration, Math.max(0, playback.position)) : 0;
-        const marks = duration > 0 ? Math.floor(12 * position / duration) : 0;
-        const progress = duration > 0
-            ? `\`${'━'.repeat(marks)}${'─'.repeat(12 - marks)}\` ${clock(position)} / ${clock(duration)}`
-            : '';
-        return asShareCard(trackCard(verb, playback.track, progress));
-    }
-    const time = playback.duration > 0 ? ` · ${clock(playback.position)} / ${clock(playback.duration)}` : '';
-    return trackCard(verb, playback.track, `Zeta · ${clean(name)}${time}`);
+    const duration = playback.duration || playback.track.duration || 0;
+    const position = Math.min(duration, Math.max(0, Number(playback.position) || 0));
+    const marks = duration > 0 ? Math.floor(12 * position / duration) : 0;
+    const progress = duration > 0
+        ? `\`${'━'.repeat(marks)}${'─'.repeat(12 - marks)}\` ${clock(position)} / ${clock(duration)}`
+        : '';
+    return asShareCard(trackCard(verb, playback.track, progress));
 }
 
 function asShareCard(response) {
     return { ...response, image: response.thumbnail, color: 0x6fe2aa };
 }
 
-function pickService(profile, requested) {
-    const service = requested ?? Object.keys(services).find((key) => profile[key]);
-    if (!service || !profile[service]) throw new BotError('Link a listening profile first with /link.');
-    return service;
+function listeningUsername(profile) {
+    if (!profile.listenbrainz) throw new BotError('Use /link to connect your public ListenBrainz username.');
+    return profile.listenbrainz;
 }
 
 function help() {
     return card('Zeta for Discord', [
         '**Connect** · /wayship, /link, /unlink, /profile, /devices, /defaultdevice',
-        '**Listening** · /playing, /nowplaying, /recent, /toptracks, /topartists, /album, /lyrics',
-        '**Player** · /play, /playnext, /enqueue, /queue, /skip, /previous, /pause, /unpause, /seek, /volume',
+        '**Listening** · /playing, /recent, /toptracks, /topartists, /album, /lyrics',
+        '**Player** · /play, /queue, /skip, /previous, /pause, /unpause, /seek, /volume',
         '**Server voice** · /join, /leave',
         '',
-        'Run /wayship to control a Zeta device. Use /link to look up your Last.fm or ListenBrainz profile by username. Set `share: False` on a listening command to keep its reply private.',
+        'Use /queue on its own to see what’s next, or supply a song to add it. Choose Play next to put it at the front.',
+        'Run /wayship to control a Zeta device. Use /link with your public ListenBrainz username for listening history and charts. Set `share: False` on a listening command to keep its reply private.',
     ].join('\n'));
 }
 
 export function interactions({ accounts, scrobbling, wayship, voice }) {
-    async function playing(profile, requested, device, shareCard) {
-        if (requested && device) throw new BotError('Choose a listening service or a Zeta device.');
-        const lookups = (requested ? [pickService(profile, requested)] : Object.keys(services).filter((key) => profile[key]))
-            .map((service) => scrobbling.recent(service, profile[service], 1, true)
-                .then((tracks) => tracks.map((track) => ({ ...track, service }))));
-        // Settle scrobbler lookups immediately while Wayship checks connected devices.
-        const scrobbles = Promise.allSettled(lookups);
+    async function playing(profile, source, targetDevice, explicitDevice) {
+        if (source === 'listenbrainz' && explicitDevice) throw new BotError('Choose ListenBrainz or a Zeta device.');
+        if (source === 'listenbrainz') listeningUsername(profile);
+        const deviceOnly = source === 'zeta' || !!explicitDevice;
+        // Start the public lookup while Wayship checks connected devices.
+        const scrobbles = !deviceOnly && profile.listenbrainz
+            ? scrobbling.recent(profile.listenbrainz, 1, true).then((items) => ({ items }), (error) => ({ items: [], error }))
+            : Promise.resolve({ items: [] });
         let zeta = null;
         let wayshipError;
-        if (!requested && (profile.wayship || device)) {
+        if (source !== 'listenbrainz' && (profile.wayship || deviceOnly)) {
             try {
-                zeta = await wayship.run(profile.wayship?.token, { action: 'status' }, device);
+                zeta = await wayship.run(profile.wayship?.token, { action: 'status' }, targetDevice);
             } catch (error) {
                 wayshipError = error;
             }
         }
-        if (device && wayshipError) throw wayshipError;
-        if (zeta?.result.playback.track && (device || zeta.result.playback.phase !== 'paused')) return playbackLabel(zeta, shareCard);
+        if (deviceOnly && wayshipError) throw wayshipError;
+        if (zeta && (deviceOnly || (zeta.result.playback.track && zeta.result.playback.phase !== 'paused'))) return playbackLabel(zeta);
 
-        const history = await scrobbles;
-        const items = history.flatMap((entry) => entry.status === 'fulfilled' ? entry.value : []);
+        const { items, error: historyError } = await scrobbles;
         const active = items.find(({ playing }) => playing);
-        if (active) {
-            const response = trackCard('Now playing', active, services[active.service]);
-            return shareCard ? asShareCard(response) : response;
-        }
-        if (zeta?.result.playback.track) return playbackLabel(zeta, shareCard);
+        if (active) return asShareCard(trackCard('Now playing', active, 'ListenBrainz'));
+        if (zeta?.result.playback.track) return playbackLabel(zeta);
         const latest = items.sort((a, b) => b.time - a.time)[0];
         if (latest) {
             const time = latest.time > 0 && latest.time < 10_000_000_000 ? ` · <t:${Math.floor(latest.time)}:R>` : '';
-            const response = trackCard('Last played', latest, `${services[latest.service]}${time}`);
-            return shareCard ? asShareCard(response) : response;
+            return asShareCard(trackCard('Last played', latest, `ListenBrainz${time}`));
         }
-        if (zeta) return playbackLabel(zeta, shareCard);
-        if (requested && history[0]?.status === 'rejected') throw history[0].reason;
+        if (zeta) return playbackLabel(zeta);
         if (wayshipError) throw wayshipError;
-        if (!lookups.length) throw new BotError('Connect Zeta with /wayship or link a listening profile with /link.');
-        if (history.every(({ status }) => status === 'rejected')) throw history[0].reason;
+        if (historyError) throw historyError;
+        if (!profile.listenbrainz) throw new BotError('Connect Zeta with /wayship or link your ListenBrainz username with /link.');
         return card('No listening activity', 'Play a track to start building your listening history.');
     }
 
@@ -179,28 +170,33 @@ export function interactions({ accounts, scrobbling, wayship, voice }) {
         const { commandName, options, user } = interaction;
         const requested = options.getString('service');
         const device = options.getString('device');
-        const targetDevice = device || (!requested ? voice?.deviceFor(interaction) || profile.defaultDevice?.id : undefined);
+        const targetDevice = device || voice?.deviceFor(interaction) || profile.defaultDevice?.id;
         const token = profile.wayship?.token;
+        if (commandName !== 'unlink' && requested && requested !== 'listenbrainz') {
+            throw new BotError('This command uses ListenBrainz. Run it again from the updated command menu.');
+        }
 
         switch (commandName) {
             case 'help':
                 return help();
             case 'profile': {
-                const links = Object.keys(services).filter((service) => profile[service]).map((service) =>
-                    `**${services[service]}** · [${clean(profile[service])}](<${profileUrl(service, profile[service])}>)`);
+                const links = [];
+                if (profile.listenbrainz) {
+                    links.push(`**ListenBrainz** · [${clean(profile.listenbrainz)}](<${listenBrainzProfileUrl(profile.listenbrainz)}>)`);
+                }
                 if (profile.wayship) links.push(`**Wayship** · @${clean(profile.wayship.handle)}`);
+                if (profile.defaultDevice) links.push(`**Default device** · ${clean(profile.defaultDevice.name)}`);
                 return card('Your connections', links.length ? links.join('\n') : 'Use /link or /wayship to connect an account.');
             }
             case 'link': {
                 const name = options.getString('username', true).trim();
-                if (!name || /[\x00-\x1f\x7f]/.test(name) || (requested === 'lastfm' && !/^[a-z\d_-]+$/i.test(name))) {
-                    throw new BotError('Enter a profile username.');
-                }
-                const username = await scrobbling.verify(requested, name);
-                accounts.set(user.id, requested, username);
-                return card('Profile linked', `Linked **${services[requested]}** as **${clean(username)}**.`);
+                if (!name || /[\x00-\x1f\x7f]/.test(name)) throw new BotError('Enter a ListenBrainz username.');
+                const username = await scrobbling.verify(name);
+                accounts.set(user.id, 'listenbrainz', username);
+                return card('Profile linked', `Linked **ListenBrainz** as **${clean(username)}**.`);
             }
             case 'unlink':
+                if (requested !== 'listenbrainz' && requested !== 'wayship') throw new BotError('Choose ListenBrainz or Wayship.');
                 if (!profile[requested]) return card('Already disconnected', 'There is no saved connection for this service.');
                 accounts.set(user.id, requested, null);
                 if (requested === 'wayship') {
@@ -209,10 +205,9 @@ export function interactions({ accounts, scrobbling, wayship, voice }) {
                 }
                 return card('Connection removed', requested === 'wayship'
                     ? 'Wayship connection removed. You can revoke the Discord Bot connection from Wayship’s Connected apps page.'
-                    : `${services[requested]} profile removed.`);
+                    : 'ListenBrainz profile removed.');
             case 'playing':
-            case 'nowplaying':
-                return playing(profile, requested, targetDevice, commandName === 'nowplaying');
+                return playing(profile, options.getString('source') ?? requested, targetDevice, device);
             case 'album': {
                 const song = options.getString('song')?.trim();
                 const { result: { track, album } } = await wayship.run(token, {
@@ -239,19 +234,19 @@ export function interactions({ accounts, scrobbling, wayship, voice }) {
                 return voice.leave(interaction) ? card('Left the voice channel', 'Zeta audio sharing has ended.')
                     : card('Zeta is not in voice', 'Use /join from a voice channel to start sharing.');
             case 'recent': {
-                const service = pickService(profile, requested);
-                const tracks = (await scrobbling.recent(service, profile[service], 5)).filter(({ playing }) => !playing);
+                const username = listeningUsername(profile);
+                const tracks = (await scrobbling.recent(username, 5)).filter(({ playing }) => !playing);
                 const lines = numberList(tracks, (track) => trackLabel(track, 75));
-                return { ...card(`Recent listens · ${services[service]}`, lines || 'No recent listens found.'),
+                return { ...card('Recent listens · ListenBrainz', lines || 'No recent listens found.'),
                     thumbnail: tracks.find((track) => track.coverUrl)?.coverUrl };
             }
             case 'toptracks': case 'topartists': {
                 const kind = commandName === 'toptracks' ? 'tracks' : 'artists';
-                const service = pickService(profile, requested);
+                const username = listeningUsername(profile);
                 const period = options.getString('period') ?? 'month';
-                const items = await scrobbling.top(service, profile[service], kind, period);
+                const items = await scrobbling.top(username, kind, period);
                 const lines = numberList(items, (track) => `${trackLabel(track, 65)} · ${Number(track.count) || 0} plays`);
-                return card(`Top ${kind} · ${periods[period].name} · ${services[service]}`, lines || 'No top-list data for that period yet.');
+                return card(`Top ${kind} · ${periods[period].name} · ListenBrainz`, lines || 'No top-list data for that period yet.');
             }
             case 'defaultdevice': {
                 const clear = options.getBoolean('clear');
@@ -271,25 +266,38 @@ export function interactions({ accounts, scrobbling, wayship, voice }) {
                 const devices = await wayship.devices(token);
                 if (!devices.length) return card('No online devices', 'Open Zeta and connect to Wayship.');
                 const lines = devices.slice(0, 8).map(({ id, name, platform, playback }) => {
-                    const status = playback?.phase ?? 'no reply';
+                    const status = { idle: 'Ready', playing: 'Playing', loading: 'Loading', paused: 'Paused' }[playback?.phase] ?? 'No reply';
+                    const preferred = id === profile.defaultDevice?.id ? ' · Default' : '';
                     const deviceType = platform === 'android' ? ' · Android' : '';
                     const role = playback && !playback.controllable ? ' · following another player' : '';
-                    return `**${clean(name, 60)}**${deviceType} · ${status}${role}\n\`${id}\``;
+                    return `**${clean(name, 60)}**${deviceType} · ${status}${preferred}${role}\n\`${id}\``;
                 });
                 if (devices.length > 8) lines.push(`…and ${devices.length - 8} more. Select by device name.`);
                 return card('Your Zeta devices', lines.join('\n'));
             }
             case 'queue': {
-                const { name, result } = await wayship.run(token, { action: 'status' }, targetDevice);
-                const lines = numberList(result.playback.queue, (track) => trackLabel(track, 75));
-                return { ...card(`Up next on ${clean(name, 60)}`, lines || 'The queue is empty.'),
-                    thumbnail: result.playback.queue[0]?.coverUrl };
+                const input = options.getString('song');
+                const song = input?.trim();
+                const position = options.getString('position');
+                if (!song && (input !== null || position)) throw new BotError('Enter a song to add to the queue.');
+                if (song) {
+                    const next = position === 'next';
+                    const { name, result } = await wayship.run(token, { action: next ? 'playnext' : 'enqueue', query: song }, targetDevice);
+                    return trackCard(next ? 'Playing next' : 'Added to queue', result.track, `Player · **${clean(name, 60)}**`);
+                }
+                const { name, result: { playback } } = await wayship.run(token, { action: 'status' }, targetDevice);
+                const lines = numberList(playback.queue, (track) => trackLabel(track, 75));
+                const current = playback.track ? `**Current track** · ${trackLabel(playback.track, 75)}` : '';
+                const upcoming = lines || 'The queue is empty. Use /queue with a song to add one.';
+                return { ...card(`Up next on ${clean(name, 60)}`, [current, upcoming].filter(Boolean).join('\n\n')),
+                    thumbnail: playback.track?.coverUrl || playback.queue[0]?.coverUrl };
             }
         }
 
+        if (Object.hasOwn(retiredCommands, commandName)) throw new BotError(retiredCommands[commandName]);
         if (!Object.hasOwn(transport, commandName)) throw new BotError('Unknown Zeta command.');
         const song = options.getString('song')?.trim();
-        if (['play', 'playnext', 'enqueue'].includes(commandName) && !song) throw new BotError('Enter a song title and artist.');
+        if (commandName === 'play' && !song) throw new BotError('Enter a song title and artist.');
         const value = options.getInteger('percent') ?? options.getInteger('seconds');
         const { name, result } = await wayship.run(token, {
             action: commandName,
@@ -300,8 +308,6 @@ export function interactions({ accounts, scrobbling, wayship, voice }) {
 
         switch (commandName) {
             case 'play': return trackCard('Playing on Zeta', result.track, `Selected for playback on ${target}.`);
-            case 'playnext': return trackCard('Playing next', result.track, `Player · ${target}`);
-            case 'enqueue': return trackCard('Added to queue', result.track, `Player · ${target}`);
             case 'skip': return card('Skipped track', `Player · ${target}`);
             case 'previous': return card('Previous track', `Player · ${target}`);
             case 'pause': return card('Paused', `Player · ${target}`);

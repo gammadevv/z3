@@ -122,13 +122,15 @@ other service needs a retry. Now-playing updates are never put in the offline qu
 The official release includes the Last.fm application configuration. Open
 **Settings → Scrobbling → Connect Last.fm** to authorize your account. Zeta
 keeps account sessions and ListenBrainz tokens in private settings on each device.
+Last.fm submissions and now-playing updates work without Pro with the bundled key.
+Home recommendations use Zeta's listening history and saved library.
 
 ## Zeta for Discord
 
 The optional Discord bot installs to your Discord account and works in eligible
-servers and DMs. Link Last.fm or ListenBrainz with a public username to see
-what's playing, recent listens, and top tracks and artists. Connect the bot and
-an open Zeta player to the same Wayship account for playback controls and lyrics.
+servers and DMs. Link a public ListenBrainz username to see what's playing,
+recent listens, and top tracks and artists. Connect the bot and an open Zeta
+player to the same Wayship account for live playback, controls, and lyrics.
 See the [bot setup guide](bot/README.md) for installation and commands.
 
 ## Publishing a release

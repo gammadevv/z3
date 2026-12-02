@@ -47,10 +47,19 @@ const nativeFetch: typeof fetch = async (input, init) => {
 // player interpreter. No desktop utility process is needed on the phone.
 Platform.shim.eval = async (data) => new Function(data.output)();
 Parser.setParserErrorHandler(() => {});
-let youtube: Promise<Innertube> | undefined;
+let youtubeCatalog: Promise<Innertube> | undefined;
+let youtubePlayer: Promise<Innertube> | undefined;
+
 function yt() {
-    return youtube ??= Innertube.create({ fetch: nativeFetch }).catch((error) => {
-        youtube = undefined;
+    return youtubeCatalog ??= Innertube.create({ fetch: nativeFetch, retrieve_player: false }).catch((error) => {
+        youtubeCatalog = undefined;
+        throw error;
+    });
+}
+
+function ytPlayer() {
+    return youtubePlayer ??= Innertube.create({ fetch: nativeFetch }).catch((error) => {
+        youtubePlayer = undefined;
         throw error;
     });
 }
@@ -65,7 +74,7 @@ export async function search(query: string, provider: MusicProvider): Promise<So
 
 export async function videoStream(videoId: string): Promise<VideoStreamInfo> {
     if (!/^[\w-]{11}$/.test(videoId)) throw new Error('Invalid YouTube video ID.');
-    const tube = await yt();
+    const tube = await ytPlayer();
     const token = await (await import('./potoken')).mintPoToken(videoId);
     const info = await tube.getInfo(videoId, { client: 'YTMUSIC' }).catch(() => tube.getBasicInfo(videoId, { client: 'YTMUSIC' }));
     const adaptive = info.streaming_data?.adaptive_formats ?? [];
@@ -182,7 +191,7 @@ export async function* resolveAudioCandidates(id: string, quality: AudioQuality 
     }
     if (!/^yt:[\w-]{11}$/.test(id)) throw new Error('This song is not available on the phone. Import its audio file first.');
     const videoId = id.slice(3);
-    const tube = await yt();
+    const tube = await ytPlayer();
     for (const client of ['TV_SIMPLY', 'MWEB', 'WEB_EMBEDDED', 'VISIONOS', 'YTMUSIC', 'WEB', 'ANDROID_VR'] as const) {
         try {
             const info = await tube.getBasicInfo(videoId, { client });

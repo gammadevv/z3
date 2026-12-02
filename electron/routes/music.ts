@@ -1,6 +1,7 @@
 import { isPublicTrackId } from '../../src/lib/track-links';
 import { matchesListeningFilter, type ListeningFilter } from '../../src/lib/listening-history';
 import { Innertube, Parser, Platform, type Types } from 'youtubei.js';
+import { net } from 'electron';
 import { Song as Saavn } from '@saavn-labs/sdk';
 
 import { copyFileSync, readFileSync, statSync, writeFileSync } from 'node:fs';
@@ -146,18 +147,31 @@ async function reloadStorage(): Promise<void> {
 /*                                  youtube                                   */
 /* -------------------------------------------------------------------------- */
 
-let yt: Innertube;
-let ytReady: Promise<Innertube> | null = null;
+let youtubeCatalog: Promise<Innertube> | undefined;
+let youtubePlayer: Promise<Innertube> | undefined;
 
-async function init() {
-    await ensureStorage();
-    if (!yt) {
-        ytReady ??= Innertube.create({}).catch((err) => {
-            ytReady = null;
-            throw err;
-        });
-        yt = await ytReady;
-    }
+function getYoutubeCatalog() {
+    // Search and discovery can run even when the player script is unavailable.
+    return youtubeCatalog ??= Innertube.create({ retrieve_player: false }).catch((error) => {
+        youtubeCatalog = undefined;
+        throw error;
+    });
+}
+
+async function getYoutubeMusic() { return (await getYoutubeCatalog()).music; }
+
+const fetchYoutubePlayer: typeof fetch = (input, init) => {
+    const url = input instanceof Request ? input.url : String(input);
+    // This public response can exceed the backend's Node header limit.
+    if (url === 'https://www.youtube.com/iframe_api') return net.fetch(url, init);
+    return fetch(input, init);
+};
+
+function getYoutubePlayer() {
+    return youtubePlayer ??= Innertube.create({ fetch: fetchYoutubePlayer }).catch((error) => {
+        youtubePlayer = undefined;
+        throw error;
+    });
 }
 
 Platform.shim.eval = async (data: Types.BuildScriptResult) => new Function(data.output)();
@@ -270,7 +284,7 @@ async function streamRangedUrl(url: string, contentLength: number): Promise<Read
  * `.m4a` — a mislabelled container that won't play everywhere and that TagLib
  * can't tag. We ask for `mp4` first and only fall back to any container.
  */
-async function downloadYtAudio(videoId: string, quality: AudioQuality = 'best'): Promise<ReadableStream<Uint8Array>> {
+async function downloadYtAudio(yt: Innertube, videoId: string, quality: AudioQuality = 'best'): Promise<ReadableStream<Uint8Array>> {
     // Prefer YouTube Music's client (clean audio-only formats), then plain web.
     const clients: Array<'YTMUSIC' | 'WEB'> = ['YTMUSIC', 'WEB'];
     const formatAttempts: Array<Record<string, unknown>> = [
@@ -368,16 +382,15 @@ async function fetchYoutubeAudio(videoId: string, quality: AudioQuality): Promis
         catch { /* Try the built-in player before reporting the cookie error. */ }
     }
 
+    const session = getYoutubePlayer();
     try {
-        await init();
-        return await webStreamToBuffer(await downloadYtAudio(videoId, quality));
+        return await webStreamToBuffer(await downloadYtAudio(await session, videoId, quality));
     } catch {
-        // Refresh the BotGuard minter and Innertube session once before falling back to yt-dlp.
+        // Refresh the BotGuard minter and playback session once before falling back to yt-dlp.
         try {
             invalidatePoToken();
-            ytReady = null;
-            yt = await (ytReady = Innertube.create({}));
-            return await webStreamToBuffer(await downloadYtAudio(videoId, quality));
+            if (youtubePlayer === session) youtubePlayer = undefined;
+            return await webStreamToBuffer(await downloadYtAudio(await getYoutubePlayer(), videoId, quality));
         } catch {
             /* fall through to yt-dlp */
         }
@@ -1080,7 +1093,7 @@ async function fetchSyncedLyricsPython(query: string): Promise<string | null> {
 async function matchSpotifyTracks(tracks: ExportifyTrack[]) {
     await ensureStorage();
     const downloaded = new Set((await metadata.all()).filter(({ file }) => file).map(({ id }) => id));
-    return resolveSpotifyTracks(tracks, (query) => searchMusicSongs(async () => (await init(), yt.music), downloaded, query, 'yt'));
+    return resolveSpotifyTracks(tracks, (query) => searchMusicSongs(getYoutubeMusic, downloaded, query, 'yt'));
 }
 
 export const routes = {
@@ -1120,8 +1133,7 @@ export const routes = {
     },
 
     async musicSearchSuggestions(query: string): Promise<string[]> {
-        await init();
-        const sections = await yt.music.getSearchSuggestions(query);
+        const sections = await (await getYoutubeMusic()).getSearchSuggestions(query);
         return (sections?.[0]?.contents ?? [])
             .map((s: any) => s?.suggestion?.text)
             .filter((t: unknown): t is string => typeof t === 'string' && !!t);
@@ -1132,21 +1144,18 @@ export const routes = {
         await ensureStorage();
         const record = await metadata.get(id);
         if (record) return MetadataStore.toSong(record);
-        return fetchTrackById(id, async (videoId) => {
-            await init();
-            return yt.getBasicInfo(videoId, { client: 'YTMUSIC' });
-        });
+        return fetchTrackById(id, async (videoId) => (await getYoutubeCatalog()).getBasicInfo(videoId, { client: 'YTMUSIC' }));
     },
 
     async musicSearch(query: string, provider: MusicProvider): Promise<Song[]> {
         await ensureStorage();
         const downloaded = new Set((await metadata.all()).filter((r) => r.file).map((r) => r.id));
-        return searchMusicSongs(async () => (await init(), yt.music), downloaded, query, provider);
+        return searchMusicSongs(getYoutubeMusic, downloaded, query, provider);
     },
 
     async musicVideoStream(videoId: string): Promise<VideoStreamInfo> {
         if (!/^[\w-]{11}$/.test(videoId)) throw new Error('Invalid YouTube video ID.');
-        await init();
+        const yt = await getYoutubePlayer();
         const pot = await mintPoToken(videoId);
         const info = await yt.getInfo(videoId, { client: 'YTMUSIC' }).catch(() => yt.getBasicInfo(videoId, { client: 'YTMUSIC' }));
         const adaptive = info.streaming_data?.adaptive_formats ?? [];
@@ -1190,39 +1199,39 @@ export const routes = {
     },
 
     async musicSearchExtras(query: string, provider: MusicProvider): Promise<SearchExtras> {
-        return searchMusicExtras(async () => (await init(), yt.music), query, provider);
+        return searchMusicExtras(getYoutubeMusic, query, provider);
     },
 
     async musicSearchPlaylists(query: string, provider: MusicProvider) {
-        return searchMusicPlaylists(async () => (await init(), yt.music), query, provider);
+        return searchMusicPlaylists(getYoutubeMusic, query, provider);
     },
 
     async musicSearchAlbums(query: string, provider: MusicProvider) {
-        return searchMusicAlbums(async () => (await init(), yt.music), query, provider);
+        return searchMusicAlbums(getYoutubeMusic, query, provider);
     },
 
     async musicSearchVideos(query: string) {
         await ensureStorage();
         const downloaded = new Set((await metadata.all()).filter((r) => r.file).map((r) => r.id));
-        return searchMusicVideos(async () => (await init(), yt.music), downloaded, query);
+        return searchMusicVideos(getYoutubeMusic, downloaded, query);
     },
 
     async musicArtist(idOrQuery: string, nameHint?: string): Promise<ArtistDetails> {
         await ensureStorage();
         const downloaded = new Set((await metadata.all()).filter((r) => r.file).map((r) => r.id));
-        return fetchArtistDetails(async () => (await init(), yt.music), downloaded, idOrQuery, nameHint);
+        return fetchArtistDetails(getYoutubeMusic, downloaded, idOrQuery, nameHint);
     },
 
     async musicArtistSongs(artistId: string, nameHint?: string): Promise<Song[]> {
         await ensureStorage();
         const downloaded = new Set((await metadata.all()).filter((r) => r.file).map((r) => r.id));
-        return fetchArtistAllSongs(async () => (await init(), yt.music), downloaded, artistId, nameHint);
+        return fetchArtistAllSongs(getYoutubeMusic, downloaded, artistId, nameHint);
     },
 
     async musicCollection(id: string): Promise<CollectionDetails> {
         await ensureStorage();
         const downloaded = new Set((await metadata.all()).filter((r) => r.file).map((r) => r.id));
-        return fetchCollectionDetails(async () => (await init(), yt.music), downloaded, id);
+        return fetchCollectionDetails(getYoutubeMusic, downloaded, id);
     },
 
     /**
@@ -1503,7 +1512,7 @@ export const routes = {
     async musicRadio(seed: Song, exclude: string[] = [], focused = false): Promise<Song[]> {
         await ensureStorage();
         const downloaded = new Set((await metadata.all()).filter((record) => record.file).map(({ id }) => id));
-        return fetchSongRadio(async () => { await init(); return yt.music; }, downloaded, seed, exclude, focused);
+        return fetchSongRadio(getYoutubeMusic, downloaded, seed, exclude, focused);
     },
 
     /**
@@ -1554,8 +1563,7 @@ export const routes = {
             // Then the real metadata from the source.
             try {
                 if (protocol === 'yt') {
-                    await init();
-                    const info = (await yt.music.getInfo(cleanId)).basic_info;
+                    const info = (await (await getYoutubeMusic()).getInfo(cleanId)).basic_info;
                     if (info.title) next.title = info.title;
                     const author = (info.author ?? info.channel?.name ?? '').replace(/\s*-\s*Topic$/i, '').trim();
                     if (author) next.artists = [{ name: author, thumbnails: [] }];
@@ -2137,7 +2145,6 @@ export const routes = {
 
     /** Import Spotify playlist metadata exported as CSV by Exportify. */
     async spotifyPlaylistImportFrom(filePath: string): Promise<{ playlist: Playlist; imported: number; skipped: number }> {
-        await init();
         const source = resolve(filePath);
         const tracks = parseExportifyCsv(readFileSync(source, 'utf8'));
         if (!tracks.length) throw new Error('The Exportify CSV contains no tracks.');
@@ -2156,10 +2163,10 @@ export const routes = {
     },
 
     async youtubePlaylistImport(url: string): Promise<{ playlist: Playlist; imported: number; skipped: number }> {
-        await init();
+        await ensureStorage();
         const downloaded = new Set((await metadata.all()).filter(({ file }) => file).map(({ id }) => id));
         const { name, songs, skipped } = await fetchYoutubePlaylist(url, downloaded,
-            (id) => yt.getPlaylist(id), (id) => yt.music.getPlaylist(id));
+            async (id) => (await getYoutubeCatalog()).getPlaylist(id), async (id) => (await getYoutubeMusic()).getPlaylist(id));
         const playlist = await routes.musicPlaylistSave(name, songs);
         return { playlist, imported: songs.length, skipped };
     },
@@ -2338,7 +2345,7 @@ async function downloadSong(track?: Song, trackId?: string, quality: AudioQualit
     } else if (protocol === 'yt') {
         audio = await fetchYoutubeAudio(cleanId, quality);
         // Metadata is best-effort when the built-in YouTube client is unavailable.
-        const info = await init().then(() => yt.music.getInfo(cleanId)).catch(() => null);
+        const info = await getYoutubeMusic().then((music) => music.getInfo(cleanId)).catch(() => null);
         title = track?.title || info?.basic_info.title || 'Untitled';
         const author = info?.basic_info.author ?? info?.basic_info.channel?.name ?? 'Unknown Artist';
         if (!artists.length) artists = [{ name: author, thumbnails: [] }];

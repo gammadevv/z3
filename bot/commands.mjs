@@ -2,18 +2,17 @@ import {
     ApplicationCommandType, ApplicationIntegrationType, InteractionContextType, SlashCommandBuilder,
 } from 'discord.js';
 import { DISCORD_QUERY_LIMIT } from '../src/lib/wayship-discord.ts';
-import { periods, services } from './scrobbling.mjs';
+import { periods } from './scrobbling.mjs';
 
-const serviceChoices = Object.entries(services).map(([value, name]) => ({ name, value }));
 const periodChoices = Object.entries(periods).map(([value, period]) => ({ name: period.name, value }));
 const command = (name, description) => new SlashCommandBuilder()
     .setName(name).setDescription(description)
     .setIntegrationTypes(ApplicationIntegrationType.GuildInstall, ApplicationIntegrationType.UserInstall)
     .setContexts(InteractionContextType.Guild, InteractionContextType.BotDM, InteractionContextType.PrivateChannel);
 
-const service = (builder, { required = false, wayship = false } = {}) => builder.addStringOption((option) => option
-    .setName('service').setDescription('Listening service').setRequired(required)
-    .addChoices(...serviceChoices, ...(wayship ? [{ name: 'Wayship', value: 'wayship' }] : [])));
+const playingSource = (builder) => builder.addStringOption((option) => option
+    .setName('source').setDescription('Where to look for playback')
+    .addChoices({ name: 'Zeta device', value: 'zeta' }, { name: 'ListenBrainz', value: 'listenbrainz' }));
 const device = (builder) => builder.addStringOption((option) => option
     .setName('device').setDescription('Zeta device name or ID from /devices').setMaxLength(64));
 const query = (builder, required = true) => builder.addStringOption((option) => option
@@ -25,8 +24,6 @@ const voiceCommand = (name, description) => command(name, description)
 
 export const transport = {
     play: 'Play a song on a linked Zeta device',
-    playnext: 'Put a song first in the Zeta queue',
-    enqueue: 'Add a song to the end of the Zeta queue',
     skip: 'Skip to the next track',
     previous: 'Go back to the previous track',
     pause: 'Pause playback in Zeta',
@@ -38,7 +35,7 @@ export const transport = {
 
 function transportCommand(name, description) {
     const builder = command(name, description);
-    if (['play', 'playnext', 'enqueue', 'lyrics'].includes(name)) query(builder, name !== 'lyrics');
+    if (name === 'play' || name === 'lyrics') query(builder, name !== 'lyrics');
     if (name === 'volume') builder.addIntegerOption((option) => option
         .setName('percent').setDescription('Volume from 0 to 100').setMinValue(0).setMaxValue(100).setRequired(true));
     if (name === 'seek') builder.addIntegerOption((option) => option
@@ -49,15 +46,16 @@ function transportCommand(name, description) {
 export const commands = [
     command('help', 'Show Zeta Discord commands'),
     command('wayship', 'Connect your Discord account to Wayship'),
-    service(command('link', 'Link a scrobbling profile by username'), { required: true })
+    command('link', 'Link your public ListenBrainz profile')
         .addStringOption((option) => option.setName('username').setDescription('Your public profile username')
             .setMinLength(1).setMaxLength(128).setRequired(true)),
-    service(command('unlink', 'Remove a saved connection'), { required: true, wayship: true }),
+    command('unlink', 'Remove a saved connection').addStringOption((option) => option
+        .setName('service').setDescription('Connection to remove').setRequired(true)
+        .addChoices({ name: 'ListenBrainz', value: 'listenbrainz' }, { name: 'Wayship', value: 'wayship' })),
     command('profile', 'See your linked music accounts'),
-    share(device(service(command('playing', 'Show what you are listening to')))),
-    share(device(service(command('nowplaying', 'Share a now-playing card with cover art and progress')))),
-    share(service(command('recent', 'Show your five most recent listens'))),
-    ...['tracks', 'artists'].map((kind) => share(service(command(`top${kind}`, `Show your most-listened-to ${kind}`))
+    share(device(playingSource(command('playing', 'Share what you are listening to with artwork and playback progress')))),
+    share(command('recent', 'Show your five most recent ListenBrainz listens')),
+    ...['tracks', 'artists'].map((kind) => share(command(`top${kind}`, `Show your most-listened-to ${kind} on ListenBrainz`)
         .addStringOption((option) => option.setName('period').setDescription('Time period').addChoices(...periodChoices)))),
     command('devices', 'List online Zeta devices on your Wayship account'),
     device(command('defaultdevice', 'Show or set your default Zeta player'))
@@ -65,9 +63,17 @@ export const commands = [
     share(device(query(command('album', 'Show album art and release details for a track'), false))),
     device(voiceCommand('join', 'Play your desktop Zeta audio in your voice channel')),
     voiceCommand('leave', 'Stop sharing Zeta audio and leave the voice channel'),
-    device(command('queue', 'Show what is coming up on a linked Zeta device')),
+    device(query(command('queue', 'See what is coming up or add a song'), false)
+        .addStringOption((option) => option.setName('position').setDescription('Where to add the song (default: end)')
+            .addChoices({ name: 'Play next', value: 'next' }, { name: 'End of queue', value: 'end' }))),
     ...Object.entries(transport).map(([name, description]) => transportCommand(name, description)),
 ].map((builder) => builder.toJSON());
+
+export const retiredCommands = {
+    nowplaying: 'Use /playing for artwork and playback progress.',
+    playnext: 'Use /queue with a song and choose Play next.',
+    enqueue: 'Use /queue with a song to add it to the end.',
+};
 
 export function commandsForInstallTypes(config) {
     if (!config) return commands;
@@ -92,5 +98,16 @@ export async function syncZetaCommands(application) {
     // Upsert Zeta's slash commands without changing unrelated commands.
     const changed = desired.filter((command) => !slashByName.get(command.name)?.equals(command));
     await Promise.all(changed.map((command) => application.commands.create(command)));
-    return { total: desired.length, updated: changed.length };
+    const retired = Object.keys(retiredCommands).flatMap((name) => {
+        const entry = slashByName.get(name);
+        return entry ? [entry] : [];
+    });
+    for (const entry of retired) {
+        try {
+            await application.commands.delete(entry.id);
+        } catch (error) {
+            if (error.code !== 10063) throw error; // Already removed by another sync.
+        }
+    }
+    return { total: desired.length, updated: changed.length, removed: retired.length };
 }

@@ -11,7 +11,6 @@
     import { playerState, playPlaylist, playTrack, togglePlay } from "$lib/state/player.svelte";
     import { statsState } from "$lib/state/stats.svelte";
     import { lyricsState } from "$lib/state/lyrics.svelte";
-    import { toasts } from "$lib/state/toast.svelte";
     import { ui } from "$lib/state/ui.svelte";
     import { collectionMenu, openPlaylist, openCollection, playCollection, radioFrom, trackMenu } from "$lib/actions";
     import { filterPlaylistRecommendations, filterRecommendationsByArtist, rankRecommendationLists } from "$lib/playlist-recommendations";
@@ -110,6 +109,7 @@
     let chartsStarted = false;
     let recommendationSource = $state("");
     let recommendationsLoading = $state(false);
+    let recommendationsUnavailable = $state(false);
     let recommendationRequest = 0;
     let recommendationStarted = false;
 
@@ -121,20 +121,6 @@
         const playlists = results.flatMap((result) => result.status === "fulfilled" ? result.value : []);
         worldwidePlaylists = [...new Map(playlists.map((playlist) => [playlist.id, playlist])).values()].slice(0, 12);
         chartsLoading = false;
-        const failure = results.find((result) => result.status === "rejected");
-        if (failure?.status === "rejected") toasts.error(failure.reason);
-    }
-
-    function lastfmSong(track: Awaited<ReturnType<typeof client.scrobbleTaste>>[number]): Song {
-        return {
-            id: track.id,
-            title: track.title,
-            artists: track.artists.map((name) => ({ name, thumbnails: [] })),
-            thumbnails: [],
-            album: track.album ? { title: track.album, artists: [], thumbnails: [] } : null,
-            duration: track.duration,
-            isDownloaded: false,
-        };
     }
 
     function selectTasteSeeds(songs: Song[], limit = 4) {
@@ -167,43 +153,21 @@
     async function loadRecommendations() {
         const request = ++recommendationRequest;
         recommendationsLoading = true;
+        recommendationsUnavailable = false;
         recommendations = [];
         similarArtists = [];
         discoveryArtists = [];
-        let lastfmSongs: Song[] = [];
-        let lastfmArtists: string[] = [];
-        let heardSongs: Song[] = [];
-        let extendedSummary: Awaited<ReturnType<typeof client.statsSummary>> | null = null;
-        try {
-            const [lastfmTaste, similarArtists, summary] = await Promise.allSettled([
-                client.scrobbleTaste(),
-                client.scrobbleSimilarArtists(),
-                // Use a broad history window. Recommendations should reflect
-                // the listener's catalogue over time, not one recent track.
-                client.statsSummary(2000),
-            ]);
-            if (lastfmTaste.status === "fulfilled") lastfmSongs = lastfmTaste.value.map(lastfmSong);
-            else toasts.error(lastfmTaste.reason);
-            if (similarArtists.status === "fulfilled") lastfmArtists = similarArtists.value;
-            else toasts.error(similarArtists.reason);
-            if (summary.status === "fulfilled") extendedSummary = summary.value;
-            else toasts.error(summary.reason);
-        } catch (error) {
-            toasts.error(error);
-        }
+        // Seed discovery from a broad window of Zeta plays and saved songs.
+        const extendedSummary = await client.statsSummary(2000).catch(() => null);
         if (request !== recommendationRequest) return;
 
         const history = (extendedSummary?.history ?? statsState.summary?.history ?? []).map(toSong);
         const frequent = (extendedSummary?.topSongs ?? statsState.summary?.topSongs ?? []).map(toSong);
         const saved = [...libraryState.tracks.values()];
-        heardSongs = [...history, ...frequent, ...lastfmSongs, ...saved, ...(playerState.currentTrack ? [playerState.currentTrack] : [])];
-        const usingLastfm = lastfmSongs.length > 0;
-        // Mix weighted favourites/top plays, broad recent history, imported
-        // Last.fm taste, and the saved library. Last.fm is an extra signal,
-        // never a replacement for Zeta's own listening history.
-        const tasteProfile = [...frequent, ...history, ...lastfmSongs, ...saved];
+        const tasteProfile = [...frequent, ...history, ...saved];
+        const heardSongs = [...tasteProfile, ...(playerState.currentTrack ? [playerState.currentTrack] : [])];
         const seeds = selectTasteSeeds(tasteProfile, 12);
-        recommendationSource = usingLastfm ? "your listening history and Last.fm taste" : "your listening history";
+        recommendationSource = history.length || frequent.length ? "your listening history" : "your library";
         if (!seeds.length) {
             recommendations = [];
             recommendationsLoading = false;
@@ -212,14 +176,14 @@
         }
 
         const listenedArtists = new Set(heardSongs.flatMap((song) => song.artists.map((artist) => artist.name.toLowerCase())));
-        const artistSeeds = selectTasteSeeds(tasteProfile, 12)
+        const artistSeeds = seeds
             .map((song) => song.artists[0]?.name)
             .filter((name): name is string => !!name);
         const similarResults = await Promise.allSettled(artistSeeds.map((name) => client.musicArtist(name)));
         const localSimilarNames = similarResults.flatMap((result) =>
             result.status === "fulfilled" ? result.value.similarArtists.map((artist) => artist.name) : [],
         );
-        const similarArtistNames = [...new Set([...lastfmArtists, ...localSimilarNames])]
+        const similarArtistNames = [...new Set(localSimilarNames)]
             .filter((name) => !listenedArtists.has(name.toLowerCase()));
 
         const artistResults = await Promise.allSettled(similarArtistNames.slice(0, 8).map((name) => client.musicArtist(name)));
@@ -255,15 +219,13 @@
             const unseen = filterPlaylistRecommendations([...radioSongs, ...artistSongs], heardSongs, 100);
             recommendations = filterRecommendationsByArtist(unseen, 20);
             recommendationsLoading = false;
-            const failure = artistResults.find((result) => result.status === "rejected")
-                ?? radioResults.find((result) => result.status === "rejected")
-                ?? discoveryResults.find((result) => result.status === "rejected");
-            if (failure?.status === "rejected") toasts.error(failure.reason);
+            recommendationsUnavailable = [...artistResults, ...radioResults, ...discoveryResults]
+                .some((result) => result.status === "rejected");
         }
     }
 
     $effect(() => {
-        if (!statsState.loading && !recommendationStarted) {
+        if (!statsState.loading && !libraryState.loading && !recommendationStarted) {
             recommendationStarted = true;
             void loadRecommendations();
         }
@@ -395,7 +357,9 @@
                     {/if}
                 </div>
             {:else}
-                <p class="discovery-empty">Keep listening and we’ll find your next favorite.</p>
+                <p class="discovery-empty">{recommendationsUnavailable
+                    ? "Recommendations are temporarily unavailable."
+                    : "Keep listening and we’ll find your next favorite."}</p>
             {/if}
         </section>
     {/if}

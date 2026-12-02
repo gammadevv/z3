@@ -30,21 +30,34 @@ test('global commands support both installation types when enabled', () => {
     assert.ok(accountOnly.every((command) => command.integration_types.join() === String(ApplicationIntegrationType.UserInstall)));
 });
 
-test('command sync updates changed slash commands without replacing the Activity launcher', async () => {
+test('command sync updates active commands and removes only retired Zeta slash commands', async () => {
     const registered = new Map(commands.map((command) => [command.name, {
         name: command.name, type: ApplicationCommandType.ChatInput,
         equals: (desired) => desired.name !== 'play',
     }]));
-    registered.set('Launch', { name: 'Launch', type: ApplicationCommandType.PrimaryEntryPoint });
+    for (const name of ['nowplaying', 'enqueue', 'playnext', 'unrelated']) {
+        registered.set(name, { id: name, name, type: ApplicationCommandType.ChatInput });
+    }
+    registered.set('context-menu', { id: 'keep-me', name: 'nowplaying', type: ApplicationCommandType.Message });
+    registered.set('Launch', { id: 'launch', name: 'Launch', type: ApplicationCommandType.PrimaryEntryPoint });
     const updates = [];
-    const result = await syncZetaCommands({
+    const deletes = [];
+    const application = {
         commands: {
             fetch: async () => registered,
-            create: async (command) => { updates.push(command.name); },
+            create: async (command) => {
+                updates.push(command.name);
+                registered.get(command.name).equals = () => true;
+            },
+            delete: async (id) => { deletes.push(id); registered.delete(id); },
         },
-    });
+    };
+
+    assert.deepEqual(await syncZetaCommands(application), { total: commands.length, updated: 1, removed: 3 });
     assert.deepEqual(updates, ['play']);
-    assert.deepEqual(result, { total: commands.length, updated: 1 });
+    assert.deepEqual(deletes, ['nowplaying', 'playnext', 'enqueue']);
+    assert.ok(registered.has('Launch') && registered.has('context-menu') && registered.has('unrelated'));
+    assert.deepEqual(await syncZetaCommands(application), { total: commands.length, updated: 0, removed: 0 });
 });
 
 test('playback commands reject malformed input and run once across duplicate deliveries', () => {
@@ -146,7 +159,9 @@ test('Wayship lists Android separately and targets it explicitly for playback', 
 test('Discord track searches and lyrics send the original query only to the Zeta playback host', async () => {
     const { client, token, phone, signals } = wayshipMock();
     const handle = interactions({ accounts: { get: () => ({ wayship: { token } }) }, wayship: client });
-    for (const name of ['play', 'playnext', 'enqueue', 'lyrics', 'album']) {
+    for (const [name, action, position] of [
+        ['play', 'play'], ['queue', 'playnext', 'next'], ['queue', 'enqueue'], ['lyrics', 'lyrics'], ['album', 'album'],
+    ]) {
         const replies = [];
         await handle({
             isButton: () => false,
@@ -155,7 +170,7 @@ test('Discord track searches and lyrics send the original query only to the Zeta
             inGuild: () => false,
             commandName: name,
             user: { id: '100' },
-            options: { getString: (option) => option === 'song' ? 'Test search' : null,
+            options: { getString: (option) => ({ song: 'Test search', position })[option] ?? null,
                 getInteger: () => null, getBoolean: () => null },
             deferReply: async () => {},
             editReply: async ({ embeds }) => replies.push(embeds[0].toJSON()),
@@ -170,7 +185,7 @@ test('Discord track searches and lyrics send the original query only to the Zeta
             assert.equal(replies[0].title, 'Test release');
             assert.match(replies[0].description, /2026 · 7 tracks/);
         }
-        assert.deepEqual(signals.at(-1), { target: phone.peer_id, command: name, query: 'Test search' });
+        assert.deepEqual(signals.at(-1), { target: phone.peer_id, command: action, query: 'Test search' });
     }
 });
 
@@ -189,42 +204,81 @@ test('username links and Wayship credentials are stored per Discord account', (c
     if (process.platform !== 'win32') assert.equal(statSync(join(directory, 'accounts.json')).mode & 0o777, 0o600);
 });
 
-test('both scrobbling backends distinguish active tracks from recent listens', async () => {
-    const client = scrobbling('test-key', async (url) => {
+test('public ListenBrainz lookups work without credentials and distinguish live and recent tracks', async () => {
+    const client = scrobbling(async (url, { headers }) => {
         const target = new URL(url);
-        if (target.host === 'ws.audioscrobbler.com') {
-            assert.equal(target.searchParams.get('method'), 'user.getRecentTracks');
-            return Response.json({ recenttracks: { track: [
-                { name: 'Active', artist: { '#text': 'Artist' }, '@attr': { nowplaying: 'true' } },
-                { name: 'Past', artist: { '#text': 'Artist' }, date: { uts: '400' } },
-            ] } });
-        }
+        assert.equal(target.host, 'api.listenbrainz.org');
+        assert.equal(new Headers(headers).has('authorization'), false);
         const playing = target.pathname.endsWith('/playing-now');
         return Response.json({ payload: { listens: [
             { track_metadata: { track_name: playing ? 'Active' : 'Past', artist_name: 'Artist' },
                 ...(playing ? {} : { listened_at: 400 }) },
         ] } });
     });
-    for (const service of ['lastfm', 'listenbrainz']) {
-        const [active, previous] = await client.recent(service, 'test-user', 2, true);
-        assert.deepEqual(active, { title: 'Active', artist: 'Artist', time: 0, playing: true });
-        assert.deepEqual(previous, { title: 'Past', artist: 'Artist', time: 400, playing: false });
+    const [active, previous] = await client.recent('test-user', 2, true);
+    assert.deepEqual(active, { title: 'Active', artist: 'Artist', time: 0, playing: true });
+    assert.deepEqual(previous, { title: 'Past', artist: 'Artist', time: 400, playing: false });
+});
+
+test('Discord commands expose only ListenBrainz and Wayship and omit the retired aliases', () => {
+    assert.doesNotMatch(JSON.stringify(commands), /last\.?fm/i);
+    for (const name of ['nowplaying', 'playnext', 'enqueue']) {
+        assert.ok(!commands.some((command) => command.name === name));
     }
+    const unlink = commands.find((command) => command.name === 'unlink').options[0];
+    assert.deepEqual(unlink.choices.map(({ value }) => value), ['listenbrainz', 'wayship']);
+});
+
+test('Discord can view and add to the queue through one command', async () => {
+    const requests = [];
+    const handle = interactions({
+        accounts: { get: () => ({ wayship: { token: 'test-token' }, defaultDevice: { id: 'phone-01', name: 'Phone' } }) },
+        wayship: {
+            run: async (token, command, device) => {
+                assert.equal(token, 'test-token');
+                requests.push([command, device]);
+                return { name: 'Phone', result: { track: exampleTrack, playback: {
+                    track: { ...exampleTrack, title: 'Currently loaded' }, queue: [exampleTrack],
+                } } };
+            },
+        },
+    });
+    async function issue(args = {}) {
+        let response;
+        await handle({
+            isButton: () => false, isModalSubmit: () => false, isChatInputCommand: () => true, inGuild: () => false,
+            commandName: 'queue', user: { id: '100' },
+            options: { getString: (key) => args[key] ?? null, getBoolean: () => null },
+            async deferReply() { this.deferred = true; },
+            async editReply({ embeds }) { response = embeds[0].toJSON(); },
+        });
+        return response;
+    }
+    const queue = await issue();
+    assert.match(queue.description, /Current track.*Currently loaded[\s\S]*1\. Test track/);
+    assert.equal((await issue({ song: ' Test track ' })).title, 'Added to queue');
+    assert.equal((await issue({ song: 'Up next', position: 'next', device: 'Desktop' })).title, 'Playing next');
+    assert.match((await issue({ position: 'next' })).description, /Enter a song/);
+    assert.deepEqual(requests, [
+        [{ action: 'status' }, 'phone-01'],
+        [{ action: 'enqueue', query: 'Test track' }, 'phone-01'],
+        [{ action: 'playnext', query: 'Up next' }, 'Desktop'],
+    ]);
 });
 
 test('Discord /playing uses the invoking user and falls back to their recent scrobble', async () => {
     const handle = interactions({
         accounts: { get: (id) => {
             assert.equal(id, '100');
-            return { listenbrainz: 'my-account', wayship: { token: 'my-app-token' } };
+            return { lastfm: 'old-account', listenbrainz: 'my-account', wayship: { token: 'my-app-token' }, defaultDevice: { id: 'offline-pc' } };
         } },
-        scrobbling: { recent: async (service, username) => {
-            assert.equal(service, 'listenbrainz');
+        scrobbling: { recent: async (username) => {
             assert.equal(username, 'my-account');
             return [{ title: 'My last track', artist: 'An artist', time: 123, playing: false }];
         } },
-        wayship: { run: async (token) => {
+        wayship: { run: async (token, _command, device) => {
             assert.equal(token, 'my-app-token');
+            assert.equal(device, 'offline-pc');
             throw new Error('Player offline');
         } },
     });
@@ -383,7 +437,7 @@ test('a saved default routes transport and now-playing cards while explicit and 
 
     assert.equal((await issue('defaultdevice', { device: 'Phone' })).title, 'Default device saved');
     assert.equal(accounts(directory).get('100').defaultDevice.id, 'phone-01');
-    const card = await issue('nowplaying');
+    const card = await issue('playing');
     assert.deepEqual(requests.pop(), ['status', 'phone-01']);
     assert.equal(card.image.url, 'https://example.com/cover.png');
     assert.match(card.description, /1:01 \/ 2:03/);

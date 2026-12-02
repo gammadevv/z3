@@ -31,7 +31,7 @@ try {
     const store = accounts(process.env.ZETA_BOT_DATA_DIR || fileURLToPath(new URL('./.data/', import.meta.url)));
     client.on(Events.InteractionCreate, interactions({
         accounts: store,
-        scrobbling: scrobbling(process.env.LASTFM_API_KEY?.trim()),
+        scrobbling: scrobbling(),
         wayship, voice,
     }));
     client.on(Events.VoiceStateUpdate, voice.voiceStateChanged);
@@ -39,8 +39,8 @@ try {
     client.once(Events.ClientReady, async ({ application, user }) => {
         try {
             await application.fetch();
-            const { total, updated } = await syncZetaCommands(application);
-            console.log(`Connected as ${user.tag}. ${total} global Zeta commands available, ${updated} updated.`);
+            const { total, updated, removed } = await syncZetaCommands(application);
+            console.log(`Connected as ${user.tag}. ${total} global Zeta commands available, ${updated} updated, ${removed} retired.`);
             const install = new URL('https://discord.com/oauth2/authorize');
             install.search = new URLSearchParams({
                 client_id: application.id, integration_type: '1', scope: 'applications.commands',
