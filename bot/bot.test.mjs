@@ -439,9 +439,11 @@ test('a saved default routes transport and now-playing cards while explicit and 
     assert.equal(accounts(directory).get('100').defaultDevice.id, 'phone-01');
     const card = await issue('playing');
     assert.deepEqual(requests.pop(), ['status', 'phone-01']);
-    assert.equal(card.image.url, 'https://example.com/cover.png');
-    assert.match(card.description, /1:01 \/ 2:03/);
-    assert.doesNotMatch(card.description, /Private device name/);
+    assert.equal(card.color, 0x8c79e8);
+    assert.equal(card.thumbnail.url, 'https://example.com/cover.png');
+    assert.equal(card.image, undefined);
+    assert.match(card.description, /Zeta · Private device name · 1:01 \/ 2:03/);
+    assert.doesNotMatch(card.description, /[━─]/);
     voiceDevice = 'voice-pc';
     await issue('pause', { device: 'explicit-pc' });
     assert.deepEqual(requests.pop(), ['pause', 'explicit-pc']);

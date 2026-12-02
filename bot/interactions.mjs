@@ -96,20 +96,11 @@ function tokenModal() {
         .addLabelComponents(new LabelBuilder().setLabel('New Wayship app token').setTextInputComponent(token));
 }
 
-function playbackLabel({ result: { playback } }) {
-    if (!playback.track) return card('Nothing playing', 'No track is loaded on the selected Zeta device.');
+function playbackLabel({ name, result: { playback } }) {
+    if (!playback.track) return card('Nothing playing', `No track is loaded on **${clean(name)}**.`);
     const verb = { playing: 'Now playing', paused: 'Paused', loading: 'Loading' }[playback.phase] ?? 'Current track';
-    const duration = playback.duration || playback.track.duration || 0;
-    const position = Math.min(duration, Math.max(0, Number(playback.position) || 0));
-    const marks = duration > 0 ? Math.floor(12 * position / duration) : 0;
-    const progress = duration > 0
-        ? `\`${'━'.repeat(marks)}${'─'.repeat(12 - marks)}\` ${clock(position)} / ${clock(duration)}`
-        : '';
-    return asShareCard(trackCard(verb, playback.track, progress));
-}
-
-function asShareCard(response) {
-    return { ...response, image: response.thumbnail, color: 0x6fe2aa };
+    const time = playback.duration > 0 ? ` · ${clock(playback.position)} / ${clock(playback.duration)}` : '';
+    return trackCard(verb, playback.track, `Zeta · ${clean(name)}${time}`);
 }
 
 function listeningUsername(profile) {
@@ -152,12 +143,12 @@ export function interactions({ accounts, scrobbling, wayship, voice }) {
 
         const { items, error: historyError } = await scrobbles;
         const active = items.find(({ playing }) => playing);
-        if (active) return asShareCard(trackCard('Now playing', active, 'ListenBrainz'));
+        if (active) return trackCard('Now playing', active, 'ListenBrainz');
         if (zeta?.result.playback.track) return playbackLabel(zeta);
         const latest = items.sort((a, b) => b.time - a.time)[0];
         if (latest) {
             const time = latest.time > 0 && latest.time < 10_000_000_000 ? ` · <t:${Math.floor(latest.time)}:R>` : '';
-            return asShareCard(trackCard('Last played', latest, `ListenBrainz${time}`));
+            return trackCard('Last played', latest, `ListenBrainz${time}`);
         }
         if (zeta) return playbackLabel(zeta);
         if (wayshipError) throw wayshipError;
