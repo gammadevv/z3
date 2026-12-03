@@ -3,6 +3,7 @@
     import Cover from "$lib/components/Cover.svelte";
     import Slider from "$lib/components/Slider.svelte";
     import LyricsView from "$lib/components/LyricsView.svelte";
+    import { isLiveRadio } from "$lib/live-radio";
     import ShaderCanvas from "$lib/components/ShaderCanvas.svelte";
     import MusicVideoPlayer from "$lib/components/MusicVideoPlayer.svelte";
     import ArtistLinks from "$lib/components/ArtistLinks.svelte";
@@ -12,6 +13,7 @@
         nextTrack,
         previousTrack,
         isNextTrackAvailable,
+        isPreviousTrackAvailable,
         toggleShuffle,
         cycleRepeat,
         seek,
@@ -44,7 +46,8 @@
     );
     const track = $derived((remoteControl ? peers.remote?.song : playerState.currentTrack) ?? peers.remote?.song ?? null);
     const fav = $derived(track ? libraryState.isFavourite(track.id) : false);
-    const mode = $derived(ui.nowPlayingMode);
+    const live = $derived(isLiveRadio(track?.id));
+    const mode = $derived(live ? "visualizer" : ui.nowPlayingMode);
     const pack = $derived(VISUALIZER_PACKS.find((p) => p.id === ui.visualizerPack) ?? VISUALIZER_PACKS[0]);
     const artSrc = $derived(
         peers.remote?.song?.id === track?.id && playerState.currentTrack?.id !== track?.id
@@ -206,25 +209,27 @@
                 <span class="from-label">Playing from</span>
                 <span class="from-name ellipsis">{playerState.currentPlaylist.name}</span>
             {:else}
-                <span class="from-label">Now playing</span>
+                <span class="from-label">{live ? "Live radio" : "Now playing"}</span>
             {/if}
         </div>
-        <div class="top-right">
-            <div class="segmented">
-                <button aria-pressed={mode === "lyrics"} onclick={() => (ui.nowPlayingMode = "lyrics")}>
-                    <Icon name="mic-vocal" /> Lyrics
-                </button>
-                <button aria-pressed={mode === "stage"} onclick={() => (ui.nowPlayingMode = "stage")}>
-                    <Icon name="blend" /> Stage
-                </button>
-                <button aria-pressed={mode === "visualizer"} onclick={() => (ui.nowPlayingMode = "visualizer")}>
-                    <Icon name="audio-waveform" /> Visualizer
-                </button>
-                <button aria-pressed={mode === "video"} onclick={() => (ui.nowPlayingMode = "video")}>
-                    <Icon name="film" /> Video
-                </button>
+        {#if !live}
+            <div class="top-right">
+                <div class="segmented">
+                    <button aria-pressed={mode === "lyrics"} onclick={() => (ui.nowPlayingMode = "lyrics")}>
+                        <Icon name="mic-vocal" /> Lyrics
+                    </button>
+                    <button aria-pressed={mode === "stage"} onclick={() => (ui.nowPlayingMode = "stage")}>
+                        <Icon name="blend" /> Stage
+                    </button>
+                    <button aria-pressed={mode === "visualizer"} onclick={() => (ui.nowPlayingMode = "visualizer")}>
+                        <Icon name="audio-waveform" /> Visualizer
+                    </button>
+                    <button aria-pressed={mode === "video"} onclick={() => (ui.nowPlayingMode = "video")}>
+                        <Icon name="film" /> Video
+                    </button>
+                </div>
             </div>
-        </div>
+        {/if}
         {#if mode === "stage" || mode === "visualizer"}
             <div class="packs-bar">
                 <div class="segmented packs">
@@ -354,48 +359,59 @@
                 {#key track.id}
                     <h1 class="ellipsis" title={track.title} in:fly={{ y: 10, duration: 500 }}>{track.title}</h1>
                     <p class="ellipsis" in:fly={{ y: 10, duration: 500, delay: 60 }}>
-                        <ArtistLinks
-                            artists={track.artists}
-                            album={track.album}
-                            showAlbum={mode === "lyrics"}
-                            providerHint={track.id.startsWith("js:") ? "js" : "yt"}
-                        />
+                        {#if live}
+                            Live radio
+                        {:else}
+                            <ArtistLinks
+                                artists={track.artists}
+                                album={track.album}
+                                showAlbum={mode === "lyrics"}
+                                providerHint={track.id.startsWith("js:") ? "js" : "yt"}
+                            />
+                        {/if}
                     </p>
                 {/key}
             </div>
-            <button class="icon-btn fav" class:is-fav={fav} title="Favourite" onclick={() => libraryState.toggleFavourite(track)}>
-                <Icon name="heart" />
-            </button>
-            <button class="icon-btn" title="More" onclick={(e) => ui.openMenuAt(e.currentTarget, trackMenu(track, { playlist: playerState.currentPlaylist }))}>
-                <Icon name="ellipsis" />
-            </button>
+            {#if !live}
+                <button class="icon-btn fav" class:is-fav={fav} title="Favourite" onclick={() => libraryState.toggleFavourite(track)}>
+                    <Icon name="heart" />
+                </button>
+                <button class="icon-btn" title="More" onclick={(e) => ui.openMenuAt(e.currentTarget, trackMenu(track, { playlist: playerState.currentPlaylist }))}>
+                    <Icon name="ellipsis" />
+                </button>
+            {/if}
         </div>
     {/if}
 {/snippet}
 
 {#snippet controls()}
     <div class="ctl">
-        <div class="progress">
-            <Slider value={playerState.currentTime} max={playerState.duration || 0} onchange={seek} format={formatTime} label="Seek" />
-            <div class="times">
-                <span>{formatTime(playerState.currentTime)}</span>
-                <span>-{formatTime(Math.max(0, (playerState.duration || 0) - playerState.currentTime))}</span>
+        {#if !live}
+            <div class="progress">
+                <Slider value={playerState.currentTime} max={playerState.duration || 0} onchange={seek} format={formatTime} label="Seek" />
+                <div class="times">
+                    <span>{formatTime(playerState.currentTime)}</span>
+                    <span>-{formatTime(Math.max(0, (playerState.duration || 0) - playerState.currentTime))}</span>
+                </div>
             </div>
-        </div>
+        {/if}
         <div class="buttons">
-            <button class="icon-btn" class:on={playerState.shuffle} title="Shuffle" onclick={toggleShuffle}><Icon name="shuffle" /></button>
-            <button class="icon-btn xl" title="Previous" onclick={previousTrack}><Icon name="skip-back" /></button>
-            <button class="big-play" title="Play/Pause" disabled={playerState.isLoading} onclick={togglePlay}>
+            {#if !live}<button class="icon-btn" class:on={playerState.shuffle} title="Shuffle" onclick={toggleShuffle}><Icon name="shuffle" /></button>{/if}
+            {#if !live || isPreviousTrackAvailable()}<button class="icon-btn xl" title="Previous" onclick={previousTrack}><Icon name="skip-back" /></button>{/if}
+            <button class="big-play" title={live ? (playerState.paused ? "Tune in" : "Stop radio") : "Play/Pause"}
+                disabled={playerState.isLoading && !live} onclick={togglePlay}>
                 {#if playerState.isLoading}
                     <span class="spin"><Icon name="loader-circle" /></span>
                 {:else}
-                    <Icon name={playerState.paused ? "play" : "pause"} />
+                    <Icon name={playerState.paused ? "play" : live ? "square" : "pause"} />
                 {/if}
             </button>
-            <button class="icon-btn xl" title="Next" disabled={!isNextTrackAvailable()} onclick={nextTrack}><Icon name="skip-forward" /></button>
-            <button class="icon-btn" class:on={playerState.repeat !== "off"} title="Repeat: {playerState.repeat}" onclick={cycleRepeat}>
-                <Icon name={playerState.repeat === "one" ? "repeat-1" : "repeat"} />
-            </button>
+            {#if !live || isNextTrackAvailable()}<button class="icon-btn xl" title="Next" disabled={!isNextTrackAvailable()} onclick={nextTrack}><Icon name="skip-forward" /></button>{/if}
+            {#if !live}
+                <button class="icon-btn" class:on={playerState.repeat !== "off"} title="Repeat: {playerState.repeat}" onclick={cycleRepeat}>
+                    <Icon name={playerState.repeat === "one" ? "repeat-1" : "repeat"} />
+                </button>
+            {/if}
         </div>
         <div class="vol">
             <button class="icon-btn sm" onclick={toggleMute} title="Mute"><Icon name={playerState.muted || !playerState.volume ? "volume-x" : "volume-1"} /></button>

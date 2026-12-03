@@ -27,6 +27,7 @@ import java.util.function.Consumer;
 
 @CapacitorPlugin(name = "ZetaPlayer")
 public class ZetaPlayerPlugin extends Plugin {
+    private static final String ANOMALY_STATION_ID = "live:anomaly-fm";
     private static volatile ZetaPlayerPlugin onlineBridge;
     private static final AtomicReference<String> pendingWidgetCommand = new AtomicReference<>();
     private final ConcurrentHashMap<String, SettableFuture<String>> onlineRequests = new ConcurrentHashMap<>();
@@ -169,14 +170,20 @@ public class ZetaPlayerPlugin extends Plugin {
     @PluginMethod
     public void setSource(PluginCall call) {
         String uri = call.getString("uri");
-        if (uri == null || !uri.startsWith("file://")) { call.reject("Choose a local audio file."); return; }
+        String id = call.getString("id", uri);
+        // Only Zeta's built-in station may use a network source through this bridge.
+        boolean station = ANOMALY_STATION_ID.equals(id) && "https://anomaly.fm/radio".equals(uri);
+        if (!station && (uri == null || !uri.startsWith("file://"))) {
+            call.reject("Choose a local audio file or a supported live station.");
+            return;
+        }
         run(call, player -> {
             MediaMetadata.Builder metadata = new MediaMetadata.Builder()
                 .setTitle(call.getString("title", "Zeta"))
                 .setArtist(call.getString("artist", ""));
             String artwork = call.getString("artwork");
             if (artwork != null && artwork.startsWith("https://")) metadata.setArtworkUri(Uri.parse(artwork));
-            MediaItem item = new MediaItem.Builder().setUri(uri).setMediaId(call.getString("id", uri))
+            MediaItem item = new MediaItem.Builder().setUri(uri).setMediaId(id)
                 .setMediaMetadata(metadata.build()).build();
             player.setMediaItem(item, (long) (call.getDouble("position", 0.0) * 1000));
             player.setPlayWhenReady(!call.getBoolean("paused", true));
@@ -187,7 +194,12 @@ public class ZetaPlayerPlugin extends Plugin {
 
     @PluginMethod public void setPaused(PluginCall call) {
         run(call, player -> {
-            player.setPlayWhenReady(!call.getBoolean("paused", true));
+            boolean paused = call.getBoolean("paused", true);
+            MediaItem item = player.getCurrentMediaItem();
+            if (!paused && item != null && ANOMALY_STATION_ID.equals(item.mediaId) && player.getPlaybackState() == Player.STATE_IDLE) {
+                player.prepare();
+            }
+            player.setPlayWhenReady(!paused);
             acknowledgePlayback(call);
         });
     }

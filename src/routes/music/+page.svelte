@@ -3,6 +3,8 @@
     import Icon from "$lib/components/Icon.svelte";
     import Cover from "$lib/components/Cover.svelte";
     import MediaCard from "$lib/components/MediaCard.svelte";
+    import LiveRadio from "$lib/components/LiveRadio.svelte";
+    import { isLiveRadio } from "$lib/live-radio";
     import ArtistLinks from "$lib/components/ArtistLinks.svelte";
     import { client } from "$lib/ephaptic";
     import { anniversaryWindow } from "$lib/listening-history";
@@ -232,7 +234,7 @@
     });
 
     // The hero: what's playing, else the last thing you played.
-    const hero = $derived(playerState.currentTrack ?? recent[0] ?? null);
+    const hero = $derived((isLiveRadio(playerState.currentTrack?.id) ? null : playerState.currentTrack) ?? recent[0] ?? null);
     const heroLive = $derived(!!playerState.currentTrack && hero?.id === playerState.currentTrack.id);
     const heroLyric = $derived(heroLive && lyricsState.active >= 0 ? lyricsState.lines[lyricsState.active]?.text : null);
 
@@ -543,6 +545,8 @@
             </div>
         </section>
     {/if}
+
+    <div class="section"><LiveRadio home /></div>
 </div>
 
 <style>

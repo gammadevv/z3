@@ -48,8 +48,11 @@
     import AndroidPlayer from './AndroidPlayer.svelte';
     import { androidPreferences } from '$lib/state/android.svelte';
     import { ScrobbleTracker } from '$lib/scrobbling/tracker';
+    import { ANOMALY_FM_STREAM, ANOMALY_FM_URL, isLiveRadio } from '$lib/live-radio';
 
     let audio = $state<HTMLAudioElement>();
+    let radioAudio = $state<HTMLAudioElement>();
+    const liveRadio = $derived(isLiveRadio(playerState.currentTrack?.id));
     const scrobbler = new ScrobbleTracker(
         (track) => { void client.scrobbleNowPlaying(track).catch(() => {}); },
         (track, startedAt, listened) => { void client.scrobbleSubmit(track, startedAt, listened).catch(() => {}); },
@@ -89,13 +92,60 @@
     });
 
     $effect(() => {
-        if (audio) analyser.attach(audio);
+        const audible = liveRadio ? radioAudio : audio;
+        if (!audible) return;
+        analyser.attach(audible);
+        return () => {
+            audible.pause();
+            analyser.detach(audible);
+        };
     });
 
     $effect(() => {
         analyser.setVolume(playerState.muted ? 0 : playerState.volume);
         analyser.setEffects([...audioEffects.bands], audioEffects.leveling);
     });
+
+    $effect(() => {
+        if (liveRadio && playerState.paused && playerState.stream) playerState.isLoading = false;
+    });
+
+    $effect(() => {
+        const element = radioAudio;
+        if (!element || !liveRadio || playerState.paused || playerState.stream?.url !== ANOMALY_FM_STREAM) return;
+        playerState.isLoading = true;
+        let stopped = false;
+        // Each tune reconnects to the station's live edge.
+        element.src = ANOMALY_FM_STREAM + '?t=' + Date.now();
+        const timer = setTimeout(() => {
+            if (!stopped) failLiveRadio('The station did not respond. Try tuning in again.');
+        }, 15_000);
+        void element.play().then(() => {
+            if (!stopped) liveRadioReady();
+        }).catch(() => {
+            if (!stopped) failLiveRadio('Could not connect to the station. Try tuning in again.');
+        }).finally(() => clearTimeout(timer));
+        return () => {
+            stopped = true;
+            clearTimeout(timer);
+            element.pause();
+            element.removeAttribute('src');
+            element.load();
+        };
+    });
+
+    function liveRadioReady() {
+        if (!isLiveRadio(playerState.currentTrack?.id) || playerState.paused) return;
+        playerState.isLoading = false;
+        if (!isAndroid) analyser.resume();
+    }
+
+    function failLiveRadio(reason: string) {
+        if (!isLiveRadio(playerState.currentTrack?.id) || playerState.paused) return;
+        playerState.paused = true;
+        playerState.isLoading = false;
+        toasts.error(reason);
+    }
 
     /* -------------------------- session restore --------------------------- */
 
@@ -107,7 +157,7 @@
     (function restoreSession() {
         try {
             const saved = JSON.parse(localStorage.getItem(SESSION_KEY) || "null");
-            if (!saved?.track) return;
+            if (!saved?.track || isLiveRadio(saved.track.id)) return;
             restoreAt = saved.time ?? 0;
             playerState.currentTrack = saved.track;
             restoringTrack = playerState.currentTrack;
@@ -135,6 +185,7 @@
     function saveSession() {
         const track = playerState.currentTrack;
         if (!track) return localStorage.removeItem(SESSION_KEY);
+        if (isLiveRadio(track.id)) return;
         const playlist = playerState.currentPlaylist;
         const snapshot = $state.snapshot(track) as Song;
         // Don't persist raw cover bytes into localStorage.
@@ -165,6 +216,10 @@
 
     function handlePlaybackFailure(track: Song, err: unknown) {
         if (playerState.currentTrack?.id !== track.id) return;
+        if (isLiveRadio(track.id)) {
+            failLiveRadio('Could not play Anomaly FM. Try tuning in again.');
+            return;
+        }
 
         playerState.stream = null;
         playerState.isLoading = false;
@@ -214,6 +269,7 @@
             const done = () => {
                 if (stale || playerState.currentTrack?.id !== loadingId) return;
                 applyCache(cache.get(loadingId));
+                if (isAndroid && isLiveRadio(loadingId)) playerState.isLoading = true;
                 streamTrackId = loadingId;
                 failCount = 0;
                 if (restoreAt !== null) playerState.paused = true;
@@ -266,7 +322,7 @@
     // Preload whatever is up next (reactive: follows shuffle/queue changes).
     $effect(() => {
         const upcoming = getUpcomingTracks();
-        if (playerState.isLoading) return;
+        if (playerState.isLoading || liveRadio) return;
         let stale = false;
         void (async () => {
             for (const song of upcoming) {
@@ -313,6 +369,7 @@
     function accumulatePlaytime() {
         const t = playerState.currentTime;
         const song = playerState.currentTrack;
+        if (isLiveRadio(song?.id)) return;
         if (song && !playerState.isLoading && playerState.stream) scrobbler.tick({
             id: song.id, title: song.title, artists: song.artists.map((artist) => artist.name),
             album: song.album?.title, duration: playerState.duration || song.duration,
@@ -326,7 +383,7 @@
         const track = playerState.currentTrack;
         if (track?.id !== statsTrack?.id) {
             untrack(() => flushListen());
-            statsTrack = track;
+            statsTrack = isLiveRadio(track?.id) ? null : track;
         }
     });
 
@@ -335,6 +392,7 @@
     /* -------------------------------- MPRIS ------------------------------- */
 
     function trackUrl(track: Song): string | undefined {
+        if (isLiveRadio(track.id)) return ANOMALY_FM_URL;
         if (track.id.startsWith("yt:")) return `https://music.youtube.com/watch?v=${track.id.slice(3)}`;
         return undefined;
     }
@@ -560,6 +618,10 @@
     });
 
     function onEnded() {
+        if (liveRadio) {
+            failLiveRadio('The live stream ended. Tune in again to reconnect.');
+            return;
+        }
         scrobbler.finish();
         flushListen();
         if (ui.sleepAt === "track") {
@@ -605,7 +667,12 @@
         else if (k === "s") toggleShuffle();
         else if (k === "r") cycleRepeat();
         else if (k === "q") ui.toggleSidePanel("queue");
-        else if (k === "y") ui.toggleSidePanel("lyrics");
+        else if (k === "y" && !liveRadio) ui.toggleSidePanel("lyrics");
+        else if (liveRadio && k === "f") {
+            if (ui.nowPlayingOpen) ui.nowPlayingOpen = false;
+            else void goto("/music/radio");
+        }
+        else if (liveRadio && k === "v") ui.openNowPlaying("visualizer");
         else if (k === "f" && playerState.currentTrack) ui.nowPlayingOpen = !ui.nowPlayingOpen;
         else if (k === "v" && playerState.currentTrack) {
             // Cycle through full-screen player modes, then wrap around.
@@ -630,6 +697,8 @@
 <AndroidPlayer
     uri={streamTrackId === playerState.currentTrack?.id ? playerState.stream?.nativeUri : undefined}
     track={playerState.currentTrack}
+    live={liveRadio}
+    onready={liveRadioReady}
     bind:paused={playerState.paused}
     bind:currentTime={playerState.currentTime}
     bind:duration={playerState.duration}
@@ -642,6 +711,14 @@
         if (playerState.stream && playerState.currentTrack) handlePlaybackFailure(playerState.currentTrack, error);
     }}
 />
+{:else if liveRadio}
+<audio
+    bind:this={radioAudio}
+    crossorigin="anonymous"
+    preload="none"
+    onended={onEnded}
+    onerror={() => failLiveRadio("Anomaly FM is unavailable. Try tuning in again.")}
+></audio>
 {:else}
 <audio
     bind:this={audio}

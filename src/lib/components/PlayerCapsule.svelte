@@ -5,6 +5,8 @@
      * breathes with the music, and its artwork morphs into the full player.
      */
     import Icon from "$lib/components/Icon.svelte";
+    import { goto } from "$app/navigation";
+    import { isLiveRadio } from "$lib/live-radio";
     import Cover from "$lib/components/Cover.svelte";
     import Slider from "$lib/components/Slider.svelte";
     import LyricText from "$lib/components/LyricText.svelte";
@@ -16,6 +18,7 @@
         nextTrack,
         previousTrack,
         isNextTrackAvailable,
+        isPreviousTrackAvailable,
         toggleShuffle,
         cycleRepeat,
         seek,
@@ -42,11 +45,14 @@
             : null,
     );
     const track = $derived(remote?.song ?? playerState.currentTrack);
+    const live = $derived(isLiveRadio(track?.id));
     const paused = $derived(remote ? remote.paused : playerState.paused);
     const time = $derived(remote ? remote.position : playerState.currentTime);
     const duration = $derived(remote ? remote.duration : playerState.duration);
     const volume = $derived(remote ? remote.volume : playerState.muted ? 0 : playerState.volume);
     const loading = $derived(!remote && playerState.isLoading);
+    const hasNext = $derived(!!remote || isNextTrackAvailable());
+    const radioAction = $derived(paused ? "Tune in" : "Stop radio");
     const fav = $derived(track ? libraryState.isFavourite(track.id) : false);
     const pct = $derived(duration ? (time / duration) * 100 : 0);
     const volumeIcon = $derived(volume === 0 ? "volume-x" : volume < 0.4 ? "volume-1" : "volume-2");
@@ -59,6 +65,11 @@
     let pinned = $state(false);
     let leaveTimer: ReturnType<typeof setTimeout>;
     const expanded = $derived(!!track && (hovered || focused || pinned || !!ui.menu));
+
+    function openPlayer() {
+        if (live) void goto("/music/radio");
+        else ui.openNowPlaying();
+    }
 
     function enter() {
         clearTimeout(leaveTimer);
@@ -100,7 +111,7 @@
             { label: "30 minutes", icon: "timer", action: set(30, "Sleep timer: 30 minutes") },
             { label: "45 minutes", icon: "timer", action: set(45, "Sleep timer: 45 minutes") },
             { label: "1 hour", icon: "timer", action: set(60, "Sleep timer: 1 hour") },
-            { label: "End of this track", icon: "disc-3", checked: ui.sleepAt === "track", action: set("track", "Stopping after this track") },
+            ...(!live ? [{ label: "End of this track", icon: "disc-3", checked: ui.sleepAt === "track", action: set("track", "Stopping after this track") }] : []),
             ...(ui.sleepAt ? [{ separator: true }, { label: "Turn off", icon: "x", action: set(null, "Sleep timer off") }] : []),
         ];
         ui.openMenuAt(anchor, items);
@@ -119,6 +130,7 @@
 <div
     class="capsule"
     class:expanded
+    class:live
     class:empty={!track}
     class:playing={track && !paused}
     class:remote={!!remote}
@@ -131,11 +143,15 @@
     <div class="glow" bind:this={glowEl} aria-hidden="true"></div>
     {#if track}
         <div class="main">
-            <button class="art" title="Open player (F)" onclick={() => ui.openNowPlaying()}>
+            <button class="art" title={live ? "Open live radio (F)" : "Open player (F)"} onclick={openPlayer}>
                 {#if !ui.nowPlayingOpen}
                     <span class="art-inner" in:receiveArt={{ key: "art" }} out:sendArt={{ key: "art" }}>
                         {#key track.id}
-                            <Cover thumbnails={track.thumbnails} title={track.title} size="100%" radius="14px" />
+                            {#if live}
+                                <span class="radio-art" aria-hidden="true"><Icon name="radio" /></span>
+                            {:else}
+                                <Cover thumbnails={track.thumbnails} title={track.title} size="100%" radius="14px" />
+                            {/if}
                         {/key}
                     </span>
                 {/if}
@@ -146,12 +162,17 @@
                 class="info"
                 role="button"
                 tabindex="0"
-                onclick={(e) => !(e.target as HTMLElement).closest("a") && ui.openNowPlaying()}
-                onkeydown={(e) => e.key === "Enter" && ui.openNowPlaying()}
+                onclick={(e) => !(e.target as HTMLElement).closest("a") && openPlayer()}
+                onkeydown={(e) => e.key === "Enter" && openPlayer()}
             >
                 {#key track.id}
                     <span class="title ellipsis" title={track.title}>{track.title}</span>
-                    {#if !ui.lite && !expanded && !remote && lyricsState.synced && !paused}
+                    {#if live}
+                        <span class="artist radio-state">
+                            <span class="signal-dot" class:on={!paused && !loading} aria-hidden="true"></span>
+                            {loading ? "Tuning in…" : paused ? "Radio stopped" : "Live broadcast"}
+                        </span>
+                    {:else if !ui.lite && !expanded && !remote && lyricsState.synced && !paused}
                         <span class="ticker"><LyricText /></span>
                     {:else}
                     <span class="artist ellipsis">
@@ -166,46 +187,59 @@
                 {/key}
             </div>
 
-            <button class="icon-btn fav" class:is-fav={fav} title="Favourite" onclick={() => libraryState.toggleFavourite(track)}>
-                <Icon name="heart" />
-            </button>
-            {#if expanded}
+            {#if !live}
+                <button class="icon-btn fav" class:is-fav={fav} title="Favourite" onclick={() => libraryState.toggleFavourite(track)}>
+                    <Icon name="heart" />
+                </button>
+            {/if}
+            {#if expanded && (!live || isPreviousTrackAvailable())}
                 <button class="icon-btn" title="Previous" onclick={previousTrack}><Icon name="skip-back" /></button>
             {/if}
-            <button class="play" title={remote ? `Play/Pause on ${peers.links.find((link) => !link.host && link.connected && link.mode === "remote")?.deviceName || "other device"}` : "Play/Pause (Space)"} disabled={loading} onclick={togglePlay}>
+            <button class="play" title={live ? radioAction + " (Space)" : remote ? `Play/Pause on ${peers.links.find((link) => !link.host && link.connected && link.mode === "remote")?.deviceName || "other device"}` : "Play/Pause (Space)"} aria-label={live ? radioAction : undefined} disabled={loading && !live} onclick={togglePlay}>
                 {#if loading}
                     <span class="spin"><Icon name="loader-circle" /></span>
                 {:else}
-                    <Icon name={paused ? "play" : "pause"} />
+                    <Icon name={paused ? "play" : live ? "square" : "pause"} />
                 {/if}
             </button>
-            <button class="icon-btn" title="Next" disabled={!remote && !isNextTrackAvailable()} onclick={nextTrack}><Icon name="skip-forward" /></button>
+            {#if !live || hasNext}
+                <button class="icon-btn" title="Next" disabled={!hasNext} onclick={nextTrack}><Icon name="skip-forward" /></button>
+            {/if}
         </div>
 
         {#if expanded}
             <div class="more" transition:slide={{ duration: ui.lite ? 120 : 260 }}>
-                <div class="seek">
-                    <span class="time">{formatTime(time)}</span>
-                    <Slider value={time} max={duration || 0} onchange={seek} format={formatTime} disabled={!duration} label="Seek" />
-                    <span class="time">{formatTime(duration || track.duration || 0)}</span>
-                </div>
-                <div class="tools">
+                {#if !live}
+                    <div class="seek">
+                        <span class="time">{formatTime(time)}</span>
+                        <Slider value={time} max={duration || 0} onchange={seek} format={formatTime} disabled={!duration} label="Seek" />
+                        <span class="time">{formatTime(duration || track.duration || 0)}</span>
+                    </div>
+                {/if}
+                <div class="tools" class:radio-tools={live}>
                     <div class="group">
-                        <button class="icon-btn sm" class:on={playerState.shuffle} title="Shuffle (S)" onclick={toggleShuffle}><Icon name="shuffle" /></button>
-                        <button class="icon-btn sm" class:on={playerState.repeat !== "off"} title="Repeat: {playerState.repeat} (R)" onclick={cycleRepeat}>
-                            <Icon name={playerState.repeat === "one" ? "repeat-1" : "repeat"} />
-                        </button>
+                        {#if live}
+                            {@render queueControl()}
+                            {@render visualizerControl()}
+                        {:else}
+                            <button class="icon-btn sm" class:on={playerState.shuffle} title="Shuffle (S)" onclick={toggleShuffle}><Icon name="shuffle" /></button>
+                            <button class="icon-btn sm" class:on={playerState.repeat !== "off"} title="Repeat: {playerState.repeat} (R)" onclick={cycleRepeat}>
+                                <Icon name={playerState.repeat === "one" ? "repeat-1" : "repeat"} />
+                            </button>
+                        {/if}
                         <button class="icon-btn sm" class:on={!!ui.sleepAt} title="Sleep timer" onclick={(e) => sleepMenu(e.currentTarget)}>
                             <Icon name="moon" />
                             {#if sleepLeft !== null}<span class="badge-n">{sleepLeft}</span>{/if}
                         </button>
                     </div>
-                    <div class="group">
-                        <button class="icon-btn sm" class:on={ui.sidePanel === "lyrics"} title="Lyrics (Y)" onclick={() => ui.toggleSidePanel("lyrics")}><Icon name="mic-vocal" /></button>
-                        <button class="icon-btn sm" class:on={ui.sidePanel === "queue"} title="Queue (Q)" onclick={() => ui.toggleSidePanel("queue")}><Icon name="list-music" /></button>
-                        <button class="icon-btn sm" title="Visualizer (V)" onclick={() => ui.openNowPlaying("visualizer")}><Icon name="audio-waveform" /></button>
-                        <button class="icon-btn sm" title="More" onclick={(e) => ui.openMenuAt(e.currentTarget, trackMenu(track, { playlist: playerState.currentPlaylist }))}><Icon name="ellipsis" /></button>
-                    </div>
+                    {#if !live}
+                        <div class="group">
+                            <button class="icon-btn sm" class:on={ui.sidePanel === "lyrics"} title="Lyrics (Y)" onclick={() => ui.toggleSidePanel("lyrics")}><Icon name="mic-vocal" /></button>
+                            {@render queueControl()}
+                            {@render visualizerControl()}
+                            <button class="icon-btn sm" title="More" onclick={(e) => ui.openMenuAt(e.currentTarget, trackMenu(track, { playlist: playerState.currentPlaylist }))}><Icon name="ellipsis" /></button>
+                        </div>
+                    {/if}
                     <div class="group vol">
                         <button class="icon-btn sm" title="Mute (M)" onclick={toggleMute}><Icon name={volumeIcon} /></button>
                         <Slider value={volume} max={1} live onchange={setVolume} format={(v) => `${Math.round(v * 100)}%`} label="Volume" />
@@ -215,7 +249,7 @@
                     </div>
                 </div>
             </div>
-        {:else}
+        {:else if !live}
             <div class="line" style:transform="scaleX({(pct / 100).toFixed(4)})"></div>
         {/if}
     {:else}
@@ -227,7 +261,24 @@
     {/if}
 </div>
 
+{#snippet queueControl()}
+    <button class="icon-btn sm" class:on={ui.sidePanel === "queue"} title="Queue (Q)" onclick={() => ui.toggleSidePanel("queue")}><Icon name="list-music" /></button>
+{/snippet}
+
+{#snippet visualizerControl()}
+    <button class="icon-btn sm" title="Visualizer (V)" onclick={() => ui.openNowPlaying("visualizer")}><Icon name="audio-waveform" /></button>
+{/snippet}
+
 <style>
+    .radio-art {
+        width: 100%;
+        height: 100%;
+        display: grid;
+        place-items: center;
+        border-radius: 14px;
+        background: rgba(164, 126, 255, .18);
+        color: #dbc5ff;
+    }
     .capsule {
         position: fixed;
         left: 50%;
@@ -277,6 +328,35 @@
         border-radius: 28px;
         background: rgb(16 13 24 / 0.72);
     }
+    .capsule.live {
+        width: min(352px, calc(100vw - 28px));
+    }
+    .capsule.live.expanded {
+        width: min(444px, calc(100vw - 28px));
+    }
+    .capsule.live .glow {
+        border-color: color-mix(in srgb, var(--accent) 35%, transparent);
+        box-shadow: 0 3px 26px -8px color-mix(in srgb, var(--accent) 45%, transparent);
+    }
+    .radio-state {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+    }
+    .signal-dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: var(--text-3);
+        flex: none;
+    }
+    .signal-dot.on { background: #99dbb7; }
+    .radio-tools {
+        padding: 5px 0 1px;
+        border-top: 1px solid rgb(255 255 255 / .08);
+        margin-top: 3px;
+    }
+    .radio-tools .vol { width: min(184px, 53%); }
     .capsule.empty {
         width: auto;
     }
@@ -505,6 +585,7 @@
         }
         :global([data-os="android"]) .tools { flex-wrap: wrap; justify-content: center; }
         :global([data-os="android"]) .vol { display: none; }
+        :global([data-os="android"]) .radio-tools { justify-content: flex-start; }
         :global([data-os="android"]) .main > .icon-btn { width: 32px; flex-shrink: 0; }
         :global([data-os="android"]) .idle {
             width: 100%;

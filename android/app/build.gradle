@@ -14,8 +14,8 @@ android {
         manifestPlaceholders.zetaAppLabel = "@string/app_name"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 21
-        versionName "0.6.9"
+        versionCode 22
+        versionName "0.6.10"
         resValue "string", "zeta_release_repo", releaseRepo
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {

@@ -25,11 +25,11 @@
     let {
         uri, track, paused = $bindable(true), currentTime = $bindable(0), duration = $bindable(0),
         restoreAt = $bindable<number | null>(null), volume = 1, keepAwake = false,
-        onended, ontimeupdate, onerror,
+        live = false, onready, onended, ontimeupdate, onerror,
     }: {
         uri?: string; track: Song | null; paused?: boolean; currentTime?: number; duration?: number;
         restoreAt?: number | null; volume?: number; keepAwake?: boolean;
-        onended: () => void; ontimeupdate: () => void; onerror: (error: Error) => void;
+        live?: boolean; onready?: () => void; onended: () => void; ontimeupdate: () => void; onerror: (error: Error) => void;
     } = $props();
 
     let ready = $state(false);
@@ -57,15 +57,18 @@
                 if (state.id !== track?.id || !uri || uri !== loadedUri || state.revision !== revision) return;
                 pendingSource = false;
                 nativePosition = state.position;
-                currentTime = state.position;
-                duration = state.duration;
+                currentTime = live ? 0 : state.position;
+                duration = live ? 0 : state.duration;
                 // A new UI intent can exist before the effect has sent it to Android.
                 if (paused === requestedPaused) {
                     requestedPaused = state.paused;
                     paused = state.paused;
                 }
                 ontimeupdate();
-                if (state.ready && restoreAt !== null) restoreAt = null;
+                if (state.ready) {
+                    onready?.();
+                    if (restoreAt !== null) restoreAt = null;
+                }
                 if (state.ended && endedFor !== state.id) { endedFor = state.id; onended(); }
                 if (!state.ended) endedFor = undefined;
             }),
@@ -144,7 +147,7 @@
     });
     $effect(() => {
         const position = currentTime;
-        if (ready && uri && !pendingSource && Math.abs(position - nativePosition) > 0.8) {
+        if (!live && ready && uri && !pendingSource && Math.abs(position - nativePosition) > 0.8) {
             nativePosition = position;
             void native.seek({ position }).catch(onerror);
         }

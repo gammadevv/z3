@@ -5,6 +5,7 @@ import { shuffle, isSyncedLyrics, slimSong } from "$lib/utils";
 import { libraryState } from "$lib/state/library.svelte";
 import { getStreamingQuality } from "$lib/audio-quality";
 import { WeakConnection } from "$lib/weak-connection";
+import { ANOMALY_FM_STREAM, anomalyFmTrack, isLiveRadio } from "$lib/live-radio";
 import { filterPlaylistRecommendations, matchRadioSeed, offlineRadioTracks, rankRecommendationLists } from "$lib/playlist-recommendations";
 
 export interface CacheRecord {
@@ -262,6 +263,7 @@ export function isNextTrackAvailable() {
 }
 
 export function isPreviousTrackAvailable() {
+    if (isLiveRadio(playerState.currentTrack?.id)) return playerState._history.length > 0;
     return !!playerState.currentTrack;
 }
 
@@ -271,7 +273,7 @@ export function isPreviousTrackAvailable() {
 
 function pushHistory() {
     const current = playerState.currentTrack;
-    if (!current) return;
+    if (!current || isLiveRadio(current.id)) return;
     playerState._history.push({
         track: current,
         anchorId: playerState._anchorId,
@@ -324,6 +326,12 @@ export function playTrack(track: Song) {
     setCurrent(track);
     // A one-off song ends immediately, so line up what plays after it now.
     queueMicrotask(refreshAutoplay);
+}
+
+/** Tune the local player without affecting a remote device's transport. */
+export function toggleAnomalyFm() {
+    if (isLiveRadio(playerState.currentTrack?.id)) playerState.paused = !playerState.paused;
+    else playTrack(anomalyFmTrack());
 }
 
 /** Mirror another device's track: no history entry and no local autoplay, since the host decides what plays next. */
@@ -504,7 +512,7 @@ async function stationRecommendations(seeds: Song[], known: Song[], limit: numbe
  */
 export async function refreshAutoplay() {
     const current = playerState.currentTrack;
-    if (!playerState.autoplay || !current || playerState.offlineRadio) return;
+    if (!playerState.autoplay || !current || playerState.offlineRadio || isLiveRadio(current.id)) return;
     if (remainingBeforeEnd() >= 2) return;
     const context = playerState.currentPlaylist;
     const inRadio = isRadioContext(context);
@@ -686,12 +694,12 @@ export function cycleRepeat() {
 
 export function togglePlay() {
     if (remoteControl?.('toggle')) return;
-    if (!playerState.currentTrack || playerState.isLoading) return;
+    if (!playerState.currentTrack || (playerState.isLoading && !isLiveRadio(playerState.currentTrack.id))) return;
     playerState.paused = !playerState.paused;
 }
 
 export function seek(seconds: number) {
-    if (remoteControl?.('seek', Math.max(0, seconds))) return;
+    if (remoteControl?.('seek', Math.max(0, seconds)) || isLiveRadio(playerState.currentTrack?.id)) return;
     const max = playerState.duration || 0;
     playerState.currentTime = Math.min(Math.max(0, seconds), max);
 }
@@ -801,6 +809,14 @@ export function loadTrack(track: Song | null): Promise<void> {
         // Refresh LRU position.
         cache.delete(track.id);
         cache.set(track.id, hit);
+        return Promise.resolve();
+    }
+    if (isLiveRadio(track.id)) {
+        cache.set(track.id, {
+            stream: { data: new Uint8Array(), url: ANOMALY_FM_STREAM, nativeUri: ANOMALY_FM_STREAM, mimetype: 'audio/mpeg' },
+            lyrics: null,
+        });
+        trimCache();
         return Promise.resolve();
     }
     // Preload and play can ask for the same track at once; share one fetch.
