@@ -57,24 +57,25 @@ Set `ZETA_BOT_DATA_DIR` to put it elsewhere. Use one bot process per data direct
 
 | Command | What it does |
 | --- | --- |
-| `/playing` | Shares live Zeta playback with cover art and progress. Falls back to your ListenBrainz activity when available. Use `source` to choose either one explicitly. |
+| `/playing` | Shows the track loaded on your Zeta device first, even when paused. Falls back to your linked ListenBrainz profile if the player has no track or doesn't respond. Use `source` to choose either one explicitly. |
 | `/defaultdevice` | Saves a player from `/devices` for your commands. Pass `clear: True` to remove it. An explicit device or your active voice session takes priority. |
 | `/recent`, `/toptracks`, `/topartists` | Shows data from your linked ListenBrainz profile. Set `share:False` to reply privately. |
 | `/devices` | Lists online Zeta devices and marks your default. |
 | `/queue` | Shows the current and upcoming tracks. Supply a song to queue it at the end or choose **Play next** to put it first. |
+| `/playnext` | Puts a song at the front of the queue without interrupting the current track. |
 | `/album` | Shows cover art, album details and up to five tracks. Provide a song to look it up in Zeta. |
 | `/play` | Searches by song and artist, then starts playback. |
 | `/skip`, `/previous`, `/pause`, `/unpause` | Controls an online Zeta player. |
 | `/seek`, `/volume` | Jumps to a position in seconds or sets volume from 0 to 100%. |
 | `/lyrics` | Looks up lyrics for the current track or a song you search for. |
 | `/join`, `/leave` | Shares the local desktop Zeta player's audio in your server voice channel or ends the session. |
+| `/givemod user:@person` | Lets someone in the host's voice channel use `/play`, `/queue`, and playback controls on the host's player without linking Wayship. Access ends when they leave or the session ends. Use `remove: True` to revoke it early. |
 | `/help` | Lists commands in Discord. |
 
 The bot prefers an online device that's already playing. Use the optional
 `device` argument to pick a specific one by name or by ID from `/devices`.
-On Android, `/devices` shows whether the phone is answering commands. If it
-shows no reply, bring Zeta to the foreground on the phone and check its Wayship
-connection in Settings before trying the command again.
+On Android 0.6.11 and later, Wayship can answer while you use other apps.
+If `/devices` shows no reply, reopen Zeta and check its Wayship connection.
 The selected Zeta app runs song searches, lyrics lookups, and playback. The bot
 passes requests and results over Wayship. Listening-profile lookups call
 ListenBrainz directly and can work with the player closed.

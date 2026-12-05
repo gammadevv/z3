@@ -6,6 +6,7 @@
     import { wayship } from '$lib/state/wayship.svelte';
     import { toasts } from '$lib/state/toast.svelte';
     import { client } from '$lib/ephaptic';
+    import { isAndroid } from '$lib/platform';
     import type { Song } from '$lib/schema';
 
     let { includeAudio }: { includeAudio: boolean } = $props();
@@ -180,6 +181,9 @@
         </div>
 
         {#if wayship.connected}
+            {#if isAndroid}
+                <p class="muted">Wayship remote controls stay available while you use other apps. Disconnect here to turn them off, or use Stop in the background control notification when shown.</p>
+            {/if}
             <div class="wayship-status">
                 {#if !wayship.reconnecting}<span class="pulse-dot" aria-hidden="true"></span>{/if}
                 <span aria-live="polite">

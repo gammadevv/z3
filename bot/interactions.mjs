@@ -8,7 +8,8 @@ import { BotError, matchDevices, wayshipConnectUrl } from './wayship.mjs';
 
 const CONNECT_BUTTON = 'zeta:wayship:open';
 const CONNECT_MODAL = 'zeta:wayship:connect';
-const PRIVATE_COMMANDS = new Set(['wayship', 'link', 'unlink', 'profile', 'devices', 'defaultdevice']);
+const PRIVATE_COMMANDS = new Set(['wayship', 'link', 'unlink', 'profile', 'devices', 'defaultdevice', 'givemod']);
+const SESSION_PLAYBACK_COMMANDS = new Set(['playing', 'album', 'lyrics', 'queue', 'playnext', 'play', 'skip', 'previous', 'pause', 'unpause', 'seek', 'volume']);
 const ACCENT = 0x8c79e8;
 const ERROR = 0xdb6375;
 const clean = (input, limit = 150) => escapeMarkdown(String(input ?? '').replace(/\s+/g, ' ').trim().slice(0, limit));
@@ -112,8 +113,8 @@ function help() {
     return card('Zeta for Discord', [
         '**Connect** · /wayship, /link, /unlink, /profile, /devices, /defaultdevice',
         '**Listening** · /playing, /recent, /toptracks, /topartists, /album, /lyrics',
-        '**Player** · /play, /queue, /skip, /previous, /pause, /unpause, /seek, /volume',
-        '**Server voice** · /join, /leave',
+        '**Player** · /play, /playnext, /queue, /skip, /previous, /pause, /unpause, /seek, /volume',
+        '**Server voice** · /join, /leave, /givemod',
         '',
         'Use /queue on its own to see what’s next, or supply a song to add it. Choose Play next to put it at the front.',
         'Run /wayship to control a Zeta device. Use /link with your public ListenBrainz username for listening history and charts. Set `share: False` on a listening command to keep its reply private.',
@@ -121,30 +122,33 @@ function help() {
 }
 
 export function interactions({ accounts, scrobbling, wayship, voice }) {
-    async function playing(profile, source, targetDevice, explicitDevice) {
+    async function playing(profile, source, explicitDevice, runPlayer, sessionMod) {
         if (source === 'listenbrainz' && explicitDevice) throw new BotError('Choose ListenBrainz or a Zeta device.');
         if (source === 'listenbrainz') listeningUsername(profile);
-        const deviceOnly = source === 'zeta' || !!explicitDevice;
-        // Start the public lookup while Wayship checks connected devices.
-        const scrobbles = !deviceOnly && profile.listenbrainz
-            ? scrobbling.recent(profile.listenbrainz, 1, true).then((items) => ({ items }), (error) => ({ items: [], error }))
-            : Promise.resolve({ items: [] });
+        const deviceOnly = source === 'zeta' || !!explicitDevice || sessionMod;
         let zeta = null;
         let wayshipError;
         if (source !== 'listenbrainz' && (profile.wayship || deviceOnly)) {
             try {
-                zeta = await wayship.run(profile.wayship?.token, { action: 'status' }, targetDevice);
+                zeta = await runPlayer({ action: 'status' });
             } catch (error) {
+                if (deviceOnly) throw error;
                 wayshipError = error;
             }
         }
-        if (deviceOnly && wayshipError) throw wayshipError;
-        if (zeta && (deviceOnly || (zeta.result.playback.track && zeta.result.playback.phase !== 'paused'))) return playbackLabel(zeta);
+        if (zeta && (deviceOnly || zeta.result.playback.track)) return playbackLabel(zeta);
 
-        const { items, error: historyError } = await scrobbles;
+        let items = [];
+        let historyError;
+        if (profile.listenbrainz) {
+            try {
+                items = await scrobbling.recent(profile.listenbrainz, 1, true);
+            } catch (error) {
+                historyError = error;
+            }
+        }
         const active = items.find(({ playing }) => playing);
         if (active) return trackCard('Now playing', active, 'ListenBrainz');
-        if (zeta?.result.playback.track) return playbackLabel(zeta);
         const latest = items.sort((a, b) => b.time - a.time)[0];
         if (latest) {
             const time = latest.time > 0 && latest.time < 10_000_000_000 ? ` · <t:${Math.floor(latest.time)}:R>` : '';
@@ -163,6 +167,19 @@ export function interactions({ accounts, scrobbling, wayship, voice }) {
         const device = options.getString('device');
         const targetDevice = device || voice?.deviceFor(interaction) || profile.defaultDevice?.id;
         const token = profile.wayship?.token;
+        const source = commandName === 'playing' ? options.getString('source') ?? requested : null;
+        const mod = source !== 'listenbrainz' && SESSION_PLAYBACK_COMMANDS.has(commandName)
+            ? voice?.modControlFor?.(interaction) : null;
+        const runPlayer = async (command) => {
+            if (!mod) return wayship.run(token, command, targetDevice);
+            if (device) throw new BotError('Leave the device option blank to control the Zeta voice player.');
+            mod.assertActive();
+            const hostToken = accounts.get(mod.owner).wayship?.token;
+            if (!hostToken) throw new BotError('The Zeta voice host needs to reconnect Wayship.');
+            const result = await wayship.run(hostToken, command, mod.deviceId, mod.assertActive);
+            mod.assertActive();
+            return result;
+        };
         if (commandName !== 'unlink' && requested && requested !== 'listenbrainz') {
             throw new BotError('This command uses ListenBrainz. Run it again from the updated command menu.');
         }
@@ -198,12 +215,12 @@ export function interactions({ accounts, scrobbling, wayship, voice }) {
                     ? 'Wayship connection removed. You can revoke the Discord Bot connection from Wayship’s Connected apps page.'
                     : 'ListenBrainz profile removed.');
             case 'playing':
-                return playing(profile, options.getString('source') ?? requested, targetDevice, device);
+                return playing(profile, source, device, runPlayer, !!mod);
             case 'album': {
                 const song = options.getString('song')?.trim();
-                const { result: { track, album } } = await wayship.run(token, {
+                const { result: { track, album } } = await runPlayer({
                     action: 'album', ...(song && { query: song }),
-                }, targetDevice);
+                });
                 if (!track) throw new BotError('Zeta could not find a track to look up.');
                 if (!album) return trackCard('Album information unavailable', track);
                 const url = secureUrl(album.url);
@@ -224,6 +241,15 @@ export function interactions({ accounts, scrobbling, wayship, voice }) {
             case 'leave':
                 return voice.leave(interaction) ? card('Left the voice channel', 'Zeta audio sharing has ended.')
                     : card('Zeta is not in voice', 'Use /join from a voice channel to start sharing.');
+            case 'givemod': {
+                const member = options.getUser('user', true);
+                const remove = options.getBoolean('remove') === true;
+                const changed = voice.setModerator(interaction, member, remove);
+                const label = `**${clean(member.globalName ?? member.username)}**`;
+                if (remove) return changed ? card('Session mod removed', `${label} can no longer control this Zeta voice player.`)
+                    : card('Not a session mod', `${label} does not have playback control in this session.`);
+                return card('Session mod added', `${label} can use /play, /queue, and the other player controls while in this voice session. No Wayship link needed.`);
+            }
             case 'recent': {
                 const username = listeningUsername(profile);
                 const tracks = (await scrobbling.recent(username, 5)).filter(({ playing }) => !playing);
@@ -266,17 +292,18 @@ export function interactions({ accounts, scrobbling, wayship, voice }) {
                 if (devices.length > 8) lines.push(`…and ${devices.length - 8} more. Select by device name.`);
                 return card('Your Zeta devices', lines.join('\n'));
             }
+            case 'playnext':
             case 'queue': {
                 const input = options.getString('song');
                 const song = input?.trim();
                 const position = options.getString('position');
-                if (!song && (input !== null || position)) throw new BotError('Enter a song to add to the queue.');
+                if (!song && (commandName === 'playnext' || input !== null || position)) throw new BotError('Enter a song to add to the queue.');
                 if (song) {
-                    const next = position === 'next';
-                    const { name, result } = await wayship.run(token, { action: next ? 'playnext' : 'enqueue', query: song }, targetDevice);
+                    const next = commandName === 'playnext' || position === 'next';
+                    const { name, result } = await runPlayer({ action: next ? 'playnext' : 'enqueue', query: song });
                     return trackCard(next ? 'Playing next' : 'Added to queue', result.track, `Player · **${clean(name, 60)}**`);
                 }
-                const { name, result: { playback } } = await wayship.run(token, { action: 'status' }, targetDevice);
+                const { name, result: { playback } } = await runPlayer({ action: 'status' });
                 const lines = numberList(playback.queue, (track) => trackLabel(track, 75));
                 const current = playback.track ? `**Current track** · ${trackLabel(playback.track, 75)}` : '';
                 const upcoming = lines || 'The queue is empty. Use /queue with a song to add one.';
@@ -290,11 +317,11 @@ export function interactions({ accounts, scrobbling, wayship, voice }) {
         const song = options.getString('song')?.trim();
         if (commandName === 'play' && !song) throw new BotError('Enter a song title and artist.');
         const value = options.getInteger('percent') ?? options.getInteger('seconds');
-        const { name, result } = await wayship.run(token, {
+        const { name, result } = await runPlayer({
             action: commandName,
             ...(song && { query: song }),
             ...(value !== null && { value }),
-        }, targetDevice);
+        });
         const target = `**${clean(name, 60)}**`;
 
         switch (commandName) {

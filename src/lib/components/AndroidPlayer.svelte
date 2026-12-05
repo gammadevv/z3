@@ -13,6 +13,7 @@
         seek(options: { position: number }): Promise<void>;
         setAudioEffects(options: { bands: number[]; leveling: boolean }): Promise<void>;
         setVolume(options: { volume: number }): Promise<void>;
+        holdForSourceTransition(): Promise<void>;
         clear(): Promise<void>;
         takeWidgetCommand(): Promise<{ command?: string }>;
         setKeepAwake(options: { enabled: boolean }): Promise<void>;
@@ -25,16 +26,17 @@
     let {
         uri, track, paused = $bindable(true), currentTime = $bindable(0), duration = $bindable(0),
         restoreAt = $bindable<number | null>(null), volume = 1, keepAwake = false,
-        live = false, onready, onended, ontimeupdate, onerror,
+        live = false, loading = false, onready, onended, ontimeupdate, onerror,
     }: {
         uri?: string; track: Song | null; paused?: boolean; currentTime?: number; duration?: number;
         restoreAt?: number | null; volume?: number; keepAwake?: boolean;
-        live?: boolean; onready?: () => void; onended: () => void; ontimeupdate: () => void; onerror: (error: Error) => void;
+        live?: boolean; loading?: boolean; onready?: () => void; onended: () => void; ontimeupdate: () => void; onerror: (error: Error) => void;
     } = $props();
 
     let ready = $state(false);
     let loadedUri: string | undefined;
     let loadedId: string | undefined;
+    let holdingFor: string | undefined;
     let nativePosition = 0;
     let endedFor: string | undefined;
     let revision: string;
@@ -108,7 +110,16 @@
         if (!ready) return;
         const nextUri = uri;
         const song = track;
-        if (loadedUri === nextUri && loadedId === song?.id) return;
+        if (!nextUri && song && loading) {
+            if (loadedUri && holdingFor !== song.id) {
+                holdingFor = song.id;
+                void native.holdForSourceTransition().catch(() => {});
+            }
+            return;
+        }
+        const wasHolding = holdingFor !== undefined;
+        holdingFor = undefined;
+        if (!wasHolding && loadedUri === nextUri && loadedId === song?.id) return;
         loadedUri = nextUri;
         loadedId = song?.id;
         endedFor = undefined;

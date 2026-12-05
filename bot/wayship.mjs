@@ -116,10 +116,14 @@ export function wayshipClient(fetcher = fetch) {
         });
     }
 
-    async function run(token, command, deviceName) {
+    async function run(token, command, deviceName, assertAuthorized) {
+        assertAuthorized?.();
         return session(token, async (online, request) => {
+            assertAuthorized?.();
             if (!online.length) throw new BotError('Open Zeta on a device connected to the same Wayship account.');
-            const candidates = deviceName ? matchDevices(online, deviceName) : online.slice(0, 15);
+            const candidates = assertAuthorized ? online.filter(({ id }) => id === deviceName)
+                : deviceName ? matchDevices(online, deviceName) : online.slice(0, 15);
+            if (!candidates.length) throw new BotError('The Zeta voice player is offline.');
             const replies = await request(candidates, { action: 'status' }, DISCOVERY_TIMEOUT);
             const available = replies.filter(({ result }) => result.ok && result.playback);
             if (!available.length) {
@@ -139,6 +143,7 @@ export function wayshipClient(fetcher = fetch) {
             }
             const [device] = eligible.sort((a, b) => rank(b.result.playback) - rank(a.result.playback) ||
                 a.id.localeCompare(b.id));
+            assertAuthorized?.();
             if (command.action === 'status') return device;
 
             // Playback commands go to exactly one target. Never retry a command

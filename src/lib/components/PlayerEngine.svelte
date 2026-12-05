@@ -321,7 +321,7 @@
 
     // Preload whatever is up next (reactive: follows shuffle/queue changes).
     $effect(() => {
-        const upcoming = getUpcomingTracks();
+        const upcoming = getUpcomingTracks(isAndroid ? 2 : 1);
         if (playerState.isLoading || liveRadio) return;
         let stale = false;
         void (async () => {
@@ -698,6 +698,7 @@
     uri={streamTrackId === playerState.currentTrack?.id ? playerState.stream?.nativeUri : undefined}
     track={playerState.currentTrack}
     live={liveRadio}
+    loading={playerState.isLoading}
     onready={liveRadioReady}
     bind:paused={playerState.paused}
     bind:currentTime={playerState.currentTime}

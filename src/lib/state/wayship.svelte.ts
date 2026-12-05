@@ -1,5 +1,5 @@
 import { browser } from '$app/environment';
-import { CapacitorHttp } from '@capacitor/core';
+import { CapacitorHttp, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 import { client } from '$lib/ephaptic';
 import { isAndroid } from '$lib/platform';
 import { DISCORD_PEER_PREFIX, DISCORD_PROTOCOL, DiscordRequests } from '$lib/wayship-discord';
@@ -13,6 +13,14 @@ const STORAGE_KEY = 'zeta:wayship';
 const WAYSHIP_API = 'https://wayship.link/api';
 const WAYSHIP_WS = 'wss://wayship.link/api/_ephaptic';
 const ANNOUNCE_INTERVAL = 28_000;
+const androidPlayer = registerPlugin<{
+    setWayshipBackground(options: { enabled: boolean }): Promise<void>;
+    addListener(event: 'wayshipBackgroundStopped', listener: () => void): Promise<PluginListenerHandle>;
+}>('ZetaPlayer');
+
+function setAndroidBackground(enabled: boolean) {
+    if (isAndroid) void androidPlayer.setWayshipBackground({ enabled }).catch(() => {});
+}
 
 export interface WayshipPeer {
     peer_id: string;
@@ -101,9 +109,17 @@ class WayshipState {
         document.addEventListener('visibilitychange', () => {
             if (document.visibilityState === 'visible') this.wake();
         });
-        if (isAndroid) void import('@capacitor/app').then(({ App }) => App.addListener('appStateChange', ({ isActive }) => {
-            if (isActive) this.wake();
-        })).catch(() => {});
+        if (isAndroid) {
+            void androidPlayer.addListener('wayshipBackgroundStopped', () => {
+                this.stopSession();
+                this.reconnecting = this.connected;
+            }).catch(() => {});
+            void import('@capacitor/app').then(({ App }) => App.addListener('appStateChange', ({ isActive }) => {
+                if (!isActive) return;
+                if (this.connected && !this.session) void this.startSession().catch(() => {});
+                else this.wake();
+            })).catch(() => {});
+        }
         if (this.connected) void this.startSession().catch(() => {});
     }
 
@@ -201,6 +217,7 @@ class WayshipState {
             authenticated: false, rejectedProfiles: 0, announceAt: 0, announceDelay: 0, pollAt: 0, socketAt: 0, socketDelay: 0,
         };
         this.session = session;
+        setAndroidBackground(true);
         this.timer = setInterval(() => void this.maintain(session), 1000);
         return this.announce(session);
     }
@@ -310,6 +327,7 @@ class WayshipState {
                 // Keep the saved account so a temporary rejection can recover.
                 // A revoked token can be replaced from Settings.
                 this.authorizationRejected = true;
+                setAndroidBackground(false);
             }
             throw error;
         });
@@ -323,6 +341,7 @@ class WayshipState {
         this.connId = me.conn_id;
         if (me.device_name) this.deviceName = me.device_name;
         session.authenticated = true;
+        setAndroidBackground(true);
         this.persist();
         this.log('session ready', { peerId: this.peerId, deviceName: this.deviceName, connId: this.connId });
     }
@@ -512,6 +531,7 @@ class WayshipState {
         const prevToken = this.token;
         const prevPeerId = this.peerId;
         this.stopSession();
+        setAndroidBackground(false);
         discordVoice.stop();
         if (notifyServer && prevToken.startsWith('wsa_')) {
             void fetch(`${WAYSHIP_API}/peers/leave`, {

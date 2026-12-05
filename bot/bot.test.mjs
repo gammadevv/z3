@@ -13,12 +13,13 @@ import { accounts } from './accounts.mjs';
 import { commands, commandsForInstallTypes, syncZetaCommands } from './commands.mjs';
 import { interactions } from './interactions.mjs';
 import { scrobbling } from './scrobbling.mjs';
-import { wayshipClient } from './wayship.mjs';
+import { voiceModerators } from './voice.mjs';
+import { BotError, wayshipClient } from './wayship.mjs';
 
 test('global commands support both installation types when enabled', () => {
     assert.equal(new Set(commands.map(({ name }) => name)).size, commands.length);
     for (const command of commands) {
-        const voice = ['join', 'leave'].includes(command.name);
+        const voice = ['join', 'leave', 'givemod'].includes(command.name);
         assert.deepEqual(command.integration_types, voice ? [ApplicationIntegrationType.GuildInstall]
             : [ApplicationIntegrationType.GuildInstall, ApplicationIntegrationType.UserInstall]);
         assert.deepEqual(command.contexts, voice ? [InteractionContextType.Guild] : [
@@ -26,7 +27,7 @@ test('global commands support both installation types when enabled', () => {
         ]);
     }
     const accountOnly = commandsForInstallTypes({ [ApplicationIntegrationType.UserInstall]: {} });
-    assert.equal(accountOnly.length, commands.length - 2);
+    assert.equal(accountOnly.length, commands.length - 3);
     assert.ok(accountOnly.every((command) => command.integration_types.join() === String(ApplicationIntegrationType.UserInstall)));
 });
 
@@ -35,7 +36,7 @@ test('command sync updates active commands and removes only retired Zeta slash c
         name: command.name, type: ApplicationCommandType.ChatInput,
         equals: (desired) => desired.name !== 'play',
     }]));
-    for (const name of ['nowplaying', 'enqueue', 'playnext', 'unrelated']) {
+    for (const name of ['nowplaying', 'enqueue', 'unrelated']) {
         registered.set(name, { id: name, name, type: ApplicationCommandType.ChatInput });
     }
     registered.set('context-menu', { id: 'keep-me', name: 'nowplaying', type: ApplicationCommandType.Message });
@@ -53,10 +54,10 @@ test('command sync updates active commands and removes only retired Zeta slash c
         },
     };
 
-    assert.deepEqual(await syncZetaCommands(application), { total: commands.length, updated: 1, removed: 3 });
+    assert.deepEqual(await syncZetaCommands(application), { total: commands.length, updated: 1, removed: 2 });
     assert.deepEqual(updates, ['play']);
-    assert.deepEqual(deletes, ['nowplaying', 'playnext', 'enqueue']);
-    assert.ok(registered.has('Launch') && registered.has('context-menu') && registered.has('unrelated'));
+    assert.deepEqual(deletes, ['nowplaying', 'enqueue']);
+    assert.ok(registered.has('Launch') && registered.has('context-menu') && registered.has('unrelated') && registered.has('playnext'));
     assert.deepEqual(await syncZetaCommands(application), { total: commands.length, updated: 0, removed: 0 });
 });
 
@@ -117,7 +118,7 @@ function wayshipMock() {
                         playback: {
                             // Desktop is a remote client showing the phone's playback.
                             phase: 'playing', controllable: json.to_peer === phone.peer_id, queue: [],
-                            voiceAvailable: json.to_peer === phone.peer_id,
+                            voiceAvailable: json.to_peer === phone.peer_id, track: exampleTrack,
                         },
                     },
                 };
@@ -146,6 +147,16 @@ test('Wayship verifies the token, chooses the playback host, and only sends one 
     assert.equal(calls.at(-1), '/api/peers/leave');
 });
 
+test('delegated Wayship playback requires the exact voice peer and rechecks access after finding it', async () => {
+    const { client, token, phone, signals } = wayshipMock();
+    await assert.rejects(client.run(token, { action: 'skip' }, phone.device_name, () => {}), /voice player is offline/);
+    assert.deepEqual(signals, []);
+    await assert.rejects(client.run(token, { action: 'skip' }, phone.peer_id, () => {
+        if (signals.length) throw new BotError('Your Zeta voice session access has ended.');
+    }), /access has ended/);
+    assert.deepEqual(signals, [{ target: phone.peer_id, command: 'status' }]);
+});
+
 test('Wayship lists Android separately and targets it explicitly for playback', async () => {
     const { client, token, phone, signals } = wayshipMock();
     const devices = await client.devices(token);
@@ -160,7 +171,7 @@ test('Discord track searches and lyrics send the original query only to the Zeta
     const { client, token, phone, signals } = wayshipMock();
     const handle = interactions({ accounts: { get: () => ({ wayship: { token } }) }, wayship: client });
     for (const [name, action, position] of [
-        ['play', 'play'], ['queue', 'playnext', 'next'], ['queue', 'enqueue'], ['lyrics', 'lyrics'], ['album', 'album'],
+        ['play', 'play'], ['playnext', 'playnext'], ['queue', 'playnext', 'next'], ['queue', 'enqueue'], ['lyrics', 'lyrics'], ['album', 'album'],
     ]) {
         const replies = [];
         await handle({
@@ -222,9 +233,10 @@ test('public ListenBrainz lookups work without credentials and distinguish live 
 
 test('Discord commands expose only ListenBrainz and Wayship and omit the retired aliases', () => {
     assert.doesNotMatch(JSON.stringify(commands), /last\.?fm/i);
-    for (const name of ['nowplaying', 'playnext', 'enqueue']) {
+    for (const name of ['nowplaying', 'enqueue']) {
         assert.ok(!commands.some((command) => command.name === name));
     }
+    assert.ok(commands.find((command) => command.name === 'playnext').options.find(({ name }) => name === 'song').required);
     const unlink = commands.find((command) => command.name === 'unlink').options[0];
     assert.deepEqual(unlink.choices.map(({ value }) => value), ['listenbrainz', 'wayship']);
 });
@@ -267,16 +279,19 @@ test('Discord can view and add to the queue through one command', async () => {
 });
 
 test('Discord /playing uses the invoking user and falls back to their recent scrobble', async () => {
+    const calls = [];
     const handle = interactions({
         accounts: { get: (id) => {
             assert.equal(id, '100');
             return { lastfm: 'old-account', listenbrainz: 'my-account', wayship: { token: 'my-app-token' }, defaultDevice: { id: 'offline-pc' } };
         } },
         scrobbling: { recent: async (username) => {
+            calls.push('listenbrainz');
             assert.equal(username, 'my-account');
             return [{ title: 'My last track', artist: 'An artist', time: 123, playing: false }];
         } },
         wayship: { run: async (token, _command, device) => {
+            calls.push('zeta');
             assert.equal(token, 'my-app-token');
             assert.equal(device, 'offline-pc');
             throw new Error('Player offline');
@@ -298,6 +313,109 @@ test('Discord /playing uses the invoking user and falls back to their recent scr
     const embed = replies[0].embeds[0].toJSON();
     assert.equal(embed.title, 'Last played');
     assert.match(embed.description, /My last track.*ListenBrainz/s);
+    assert.deepEqual(calls, ['zeta', 'listenbrainz']);
+});
+
+test('Discord /playing prefers a paused Zeta track, with ListenBrainz as an explicit choice or idle fallback', async () => {
+    const calls = [];
+    const track = { title: 'On my device', artist: 'Test artist', coverUrl: 'https://example.com/zeta-cover.png' };
+    let playback = { track, phase: 'paused', position: 32, duration: 180 };
+    const handle = interactions({
+        accounts: { get: () => ({ wayship: { token: 'test-token' }, listenbrainz: 'my-account' }) },
+        wayship: { run: async (token, command) => {
+            calls.push('zeta');
+            assert.equal(token, 'test-token');
+            assert.deepEqual(command, { action: 'status' });
+            return { name: 'Desktop', result: { playback } };
+        } },
+        scrobbling: { recent: async (username, count, includeLive) => {
+            calls.push('listenbrainz');
+            assert.deepEqual([username, count, includeLive], ['my-account', 1, true]);
+            return [{ title: 'Other player', artist: 'Another artist', playing: true }];
+        } },
+    });
+
+    async function issue(source = null) {
+        let reply;
+        calls.length = 0;
+        await handle({
+            isButton: () => false, isModalSubmit: () => false, isChatInputCommand: () => true, inGuild: () => false,
+            commandName: 'playing', user: { id: '100' },
+            options: { getString: (key) => key === 'source' ? source : null, getBoolean: () => null },
+            deferReply: async () => {},
+            editReply: async ({ embeds }) => { reply = embeds[0].toJSON(); },
+        });
+        return reply;
+    }
+
+    const paused = await issue();
+    assert.equal(paused.title, 'Paused');
+    assert.match(paused.description, /On my device.*Zeta · Desktop · 0:32 \/ 3:00/s);
+    assert.equal(paused.thumbnail.url, track.coverUrl);
+    assert.deepEqual(calls, ['zeta']);
+
+    assert.match((await issue('listenbrainz')).description, /Other player.*ListenBrainz/s);
+    assert.deepEqual(calls, ['listenbrainz']);
+
+    playback = { track: null, phase: 'idle' };
+    assert.match((await issue()).description, /Other player.*ListenBrainz/s);
+    assert.deepEqual(calls, ['zeta', 'listenbrainz']);
+
+    assert.equal((await issue('zeta')).title, 'Nothing playing');
+    assert.deepEqual(calls, ['zeta']);
+});
+
+test('voice hosts can grant and revoke playback on one device for a guest without a Wayship account', async () => {
+    const { client, token, phone, signals } = wayshipMock();
+    const host = { id: 'host', username: 'Host' }, guest = { id: 'guest', username: 'Guest' };
+    const room = 'music', states = new Map([[host.id, { channelId: room }], [guest.id, { channelId: room }]]);
+    const guild = { id: 'server', voiceStates: { cache: states } };
+    const newSession = () => ({ guildId: guild.id, owner: host.id, channelId: room, deviceId: phone.peer_id, moderators: new Set() });
+    let session = newSession();
+    const voice = voiceModerators(() => session);
+    const handle = interactions({
+        accounts: { get: (id) => id === host.id ? { wayship: { token } } : {} },
+        wayship: client,
+        voice: { ...voice, deviceFor: () => null },
+    });
+    async function issue(commandName, user, args = {}, atGuild = guild) {
+        let reply;
+        await handle({
+            isButton: () => false, isModalSubmit: () => false, isChatInputCommand: () => true, inGuild: () => true,
+            appPermissions: new PermissionsBitField(PermissionFlagsBits.EmbedLinks),
+            commandName, user, guild: atGuild, guildId: atGuild.id,
+            options: { getString: (key) => args[key] ?? null, getBoolean: (key) => args[key] ?? null,
+                getInteger: () => null, getUser: () => args.user },
+            async deferReply() { this.deferred = true; },
+            async editReply({ embeds }) { reply = embeds[0].toJSON(); },
+        });
+        assert.ok(!JSON.stringify(reply).includes(token));
+        return reply;
+    }
+
+    assert.match((await issue('play', guest, { song: 'Test track' })).description, /Connect your Wayship/);
+    assert.match((await issue('givemod', guest, { user: host })).description, /Only the Zeta voice host/);
+    states.set(guest.id, { channelId: 'other-room' });
+    assert.match((await issue('givemod', host, { user: guest })).description, /must be in your voice channel/);
+    states.set(guest.id, { channelId: room });
+    assert.equal((await issue('givemod', host, { user: guest })).title, 'Session mod added');
+    assert.equal((await issue('play', guest, { song: 'Test track' })).title, 'Playing on Zeta');
+    assert.equal((await issue('queue', guest, { song: 'Test track', position: 'next' })).title, 'Playing next');
+    assert.equal((await issue('playnext', guest, { song: 'Test track' })).title, 'Playing next');
+    assert.match((await issue('playing', guest)).description, /Test track.*Zeta · Android/s);
+    assert.match((await issue('skip', guest, { device: 'Desktop' })).description, /Leave the device option blank/);
+    assert.match((await issue('devices', guest)).description, /Connect your Wayship/);
+    assert.match((await issue('skip', guest, {}, { ...guild, id: 'other-server' })).description, /Connect your Wayship/);
+    assert.ok(signals.every(({ target }) => target === phone.peer_id));
+
+    assert.equal((await issue('givemod', host, { user: guest, remove: true })).title, 'Session mod removed');
+    assert.match((await issue('skip', guest)).description, /Connect your Wayship/);
+    await issue('givemod', host, { user: guest });
+    voice.memberMoved({ guild, id: guest.id, channelId: null });
+    assert.match((await issue('skip', guest)).description, /Connect your Wayship/);
+    await issue('givemod', host, { user: guest });
+    session = newSession();
+    assert.match((await issue('skip', guest)).description, /Connect your Wayship/);
 });
 
 test('guild replies respect installation, channel permissions, and privacy', async () => {

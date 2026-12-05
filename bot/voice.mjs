@@ -8,8 +8,49 @@ import { openAudioRelay } from './audio-relay.mjs';
 import { createDiscordOpusStream } from './discord-opus.mjs';
 import { BotError } from './wayship.mjs';
 
+export function voiceModerators(getSession) {
+    const inChannel = (interaction, current, userId) => interaction.guildId === current.guildId &&
+        interaction.guild?.voiceStates.cache.get(userId)?.channelId === current.channelId;
+
+    function setModerator(interaction, user, remove) {
+        const current = getSession();
+        if (!current?.deviceId || !inChannel(interaction, current, interaction.user.id)) {
+            throw new BotError('Join the active Zeta voice channel first.');
+        }
+        if (current.owner !== interaction.user.id) throw new BotError('Only the Zeta voice host can manage session mods.');
+        if (user.bot || user.id === current.owner) throw new BotError('Choose another person in the voice channel.');
+        if (remove) return current.moderators.delete(user.id);
+        if (!inChannel(interaction, current, user.id)) throw new BotError('That person must be in your voice channel.');
+        current.moderators.add(user.id);
+        return true;
+    }
+
+    function modControlFor(interaction) {
+        const current = getSession();
+        const userId = interaction.user.id;
+        const allowed = () => current?.deviceId && getSession() === current && current.moderators.has(userId) &&
+            inChannel(interaction, current, userId) && inChannel(interaction, current, current.owner);
+        if (!allowed()) return null;
+        return {
+            owner: current.owner,
+            deviceId: current.deviceId,
+            assertActive() {
+                if (!allowed()) throw new BotError('Your Zeta voice session access has ended.');
+            },
+        };
+    }
+
+    function memberMoved({ guild, id, channelId }) {
+        const current = getSession();
+        if (current?.guildId === guild.id && channelId !== current.channelId) current.moderators.delete(id);
+    }
+
+    return { setModerator, modControlFor, memberMoved };
+}
+
 export function discordVoice(wayship) {
     let session = null;
+    const mods = voiceModerators(() => session);
 
     function stop(current = session) {
         if (!current || session !== current) return;
@@ -44,7 +85,7 @@ export function discordVoice(wayship) {
         const key = randomBytes(32).toString('hex');
         const current = {
             guildId: guild.id, owner: interaction.user.id, channelId: channel.id, botId: interaction.client.user.id,
-            connection: null, relay: null, player: null, audio: null, deviceId: null,
+            connection: null, relay: null, player: null, audio: null, deviceId: null, moderators: new Set(),
         };
         session = current;
         try {
@@ -118,6 +159,7 @@ export function discordVoice(wayship) {
 
     function voiceStateChanged(_oldVoice, newVoice) {
         if (newVoice.guild.id !== session?.guildId) return;
+        mods.memberMoved(newVoice);
         if ((newVoice.id === session.owner || newVoice.id === session.botId) &&
             newVoice.channelId !== session.channelId) stop();
     }
@@ -126,5 +168,6 @@ export function discordVoice(wayship) {
         if (session?.owner === owner) stop();
     }
 
-    return { join, leave, deviceFor, deviceForOwner, voiceStateChanged, stopFor, stop };
+    return { join, leave, deviceFor, deviceForOwner, voiceStateChanged, stopFor, stop,
+        setModerator: mods.setModerator, modControlFor: mods.modControlFor };
 }

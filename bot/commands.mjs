@@ -11,7 +11,7 @@ const command = (name, description) => new SlashCommandBuilder()
     .setContexts(InteractionContextType.Guild, InteractionContextType.BotDM, InteractionContextType.PrivateChannel);
 
 const playingSource = (builder) => builder.addStringOption((option) => option
-    .setName('source').setDescription('Where to look for playback')
+    .setName('source').setDescription('Where to look for playback (default: Zeta first)')
     .addChoices({ name: 'Zeta device', value: 'zeta' }, { name: 'ListenBrainz', value: 'listenbrainz' }));
 const device = (builder) => builder.addStringOption((option) => option
     .setName('device').setDescription('Zeta device name or ID from /devices').setMaxLength(64));
@@ -63,6 +63,10 @@ export const commands = [
     share(device(query(command('album', 'Show album art and release details for a track'), false))),
     device(voiceCommand('join', 'Play your desktop Zeta audio in your voice channel')),
     voiceCommand('leave', 'Stop sharing Zeta audio and leave the voice channel'),
+    voiceCommand('givemod', 'Give someone playback control for this Zeta voice session')
+        .addUserOption((option) => option.setName('user').setDescription('Person in your voice channel').setRequired(true))
+        .addBooleanOption((option) => option.setName('remove').setDescription('Set to True to take away playback control')),
+    device(query(command('playnext', 'Put a song at the front of the Zeta queue'))),
     device(query(command('queue', 'See what is coming up or add a song'), false)
         .addStringOption((option) => option.setName('position').setDescription('Where to add the song (default: end)')
             .addChoices({ name: 'Play next', value: 'next' }, { name: 'End of queue', value: 'end' }))),
@@ -71,7 +75,6 @@ export const commands = [
 
 export const retiredCommands = {
     nowplaying: 'Use /playing for artwork and playback progress.',
-    playnext: 'Use /queue with a song and choose Play next.',
     enqueue: 'Use /queue with a song to add it to the end.',
 };
 
