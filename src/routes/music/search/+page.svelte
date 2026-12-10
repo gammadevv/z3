@@ -8,7 +8,7 @@
     import ArtistLinks from "$lib/components/ArtistLinks.svelte";
     import { client } from "$lib/ephaptic";
     import { searchState } from "$lib/state/search.svelte";
-    import { playerState, playTrack, playPlaylist, togglePlay, addToQueue } from "$lib/state/player.svelte";
+    import { playerState, preparePlayback, playTrack, playPlaylist, togglePlay, addToQueue } from "$lib/state/player.svelte";
     import { ui } from "$lib/state/ui.svelte";
     import { trackMenu, radioFrom, openArtist, openCollection, playCollection, collectionMenu } from "$lib/actions";
     import { toasts } from "$lib/state/toast.svelte";
@@ -63,6 +63,13 @@
     }
     const topPlaying = $derived(!!top && playerState.currentTrack?.id === playbackTrack(top).id);
 
+    $effect(() => {
+        const selection = top && playbackTrack(top);
+        if (!selection || searchState.loading || selection.id === playerState.currentTrack?.id) return;
+        const timer = setTimeout(() => preparePlayback(selection), 240);
+        return () => clearTimeout(timer);
+    });
+
     // "Play all" plays through the results as a context.
     const resultsContext = $derived<Playlist>({
         id: `search:${searchState.lastQuery}`,
@@ -73,7 +80,9 @@
     });
 
     function watchVideo(song: (typeof searchState.videos)[number]) {
-        playTrack(playbackTrack(song));
+        const track = playbackTrack(song);
+        ui.videoSearchPick = { trackId: track.id, video: song, results: searchState.videos };
+        playTrack(track);
         ui.openNowPlaying("video");
     }
 </script>
@@ -97,26 +106,6 @@
             <span class="kicker"><Icon name="search" /> Results</span>
             <h1 class="page-title">“{searchState.lastQuery}”</h1>
         </header>
-
-        {#if artists.length}
-            <section class="section artists-strip">
-                <div class="section-head">
-                    <h2 class="section-title">Artists</h2>
-                </div>
-                <div class="shelf artists-shelf">
-                    {#each artists as artist, i ((artist.id ?? artist.name) + ":" + i)}
-                        <MediaCard
-                            round
-                            title={artist.name}
-                            subtitle={artist.subtitle ?? "Artist"}
-                            thumbnails={artist.thumbnails}
-                            index={i}
-                            onclick={() => openArtist(artist, searchState.provider)}
-                        />
-                    {/each}
-                </div>
-            </section>
-        {/if}
 
         {#if results.length && top}
         <div class="results-grid" class:stale={searchState.loading}>
@@ -204,6 +193,26 @@
                         <button class="btn btn-ghost" onclick={() => searchState.run()}>Retry</button>
                     </div>
                 {/if}
+            </section>
+        {/if}
+
+        {#if artists.length}
+            <section class="section artists-strip">
+                <div class="section-head">
+                    <h2 class="section-title">Artists</h2>
+                </div>
+                <div class="shelf artists-shelf">
+                    {#each artists as artist, i ((artist.id ?? artist.name) + ":" + i)}
+                        <MediaCard
+                            round
+                            title={artist.name}
+                            subtitle={artist.subtitle ?? "Artist"}
+                            thumbnails={artist.thumbnails}
+                            index={i}
+                            onclick={() => openArtist(artist, searchState.provider)}
+                        />
+                    {/each}
+                </div>
             </section>
         {/if}
 
@@ -505,33 +514,37 @@
     }
     @media (max-width: 600px) {
         :global([data-os="android"]) .results-head {
-            margin: 4px 0 20px;
+            gap:5px; margin:0 0 10px; padding:8px 3px 3px;
         }
         :global([data-os="android"]) .results-head .page-title {
-            font-size: clamp(32px, 9vw, 40px);
+            font-size:clamp(22px, 6.5vw, 30px); margin:0;
         }
         :global([data-os="android"]) .results-grid {
             gap: 14px;
         }
         :global([data-os="android"]) .top {
-            gap: 7px;
-            padding: 14px;
+            display:grid;
+            grid-template-columns:clamp(88px,25vw,126px) minmax(0,1fr);
+            grid-template-areas:"art tag" "art title" "art artist" "art actions";
+            align-items:center;
+            gap:3px 13px;
+            padding:12px;
             border-radius: 22px;
         }
         :global([data-os="android"]) .top-art {
-            width: min(58vw, 210px);
-            margin: 0 auto 6px;
+            grid-area:art; width:100%; margin:0;
             border-radius: 18px;
         }
+        :global([data-os="android"]) .top .kicker { grid-area:tag; font-size:10px; }
+        :global([data-os="android"]) .top > p { grid-area:artist; font-size:12px; margin:0; }
+        :global([data-os="android"]) .top-actions { grid-area:actions; margin:3px 0 0; gap:7px; }
+        :global([data-os="android"]) .top-actions .play-btn { width:34px; height:34px; }
+        :global([data-os="android"]) .top-actions .btn { height:34px; min-height:34px; }
         :global([data-os="android"]) .top-title {
-            font-size: 23px;
+            grid-area:title; font-size:20px; margin:0;
         }
         :global([data-os="android"]) .list-actions {
-            position: sticky;
-            top: 146px;
-            z-index: 3;
-            padding: 7px 0;
-            background: linear-gradient(var(--bg) 70%, transparent);
+            position:static; padding:4px 0;
         }
     }
 </style>

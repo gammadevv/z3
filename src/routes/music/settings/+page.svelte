@@ -3,7 +3,6 @@
     import { client } from "$lib/ephaptic";
     import { updates } from "$lib/state/updates.svelte";
     import AudioEffects from "$lib/components/AudioEffects.svelte";
-    import PeerSettings from "$lib/components/PeerSettings.svelte";
     import LibraryMaintenance from "$lib/components/LibraryMaintenance.svelte";
     import Icon from "$lib/components/Icon.svelte";
     import { settingsState } from "$lib/state/settings.svelte";
@@ -491,7 +490,13 @@
         <h2><Icon name="library" /> Library maintenance</h2>
         <LibraryMaintenance />
     </section>
-    <section class="group"><PeerSettings includeAudio={includeBackupAudio} /></section>
+    <section class="group">
+        <h2><Icon name="user-round" /> Account &amp; devices</h2>
+        <div class="card block">
+            <p class="muted">Sign in with Wayship, connect another device, or share a listening session.</p>
+            <a class="btn" href="/music/account"><Icon name="arrow-up-right" /> Open account &amp; devices</a>
+        </div>
+    </section>
 
     <section class="group">
         <h2><Icon name="folder" /> Zeta backup</h2>

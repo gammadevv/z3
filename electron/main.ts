@@ -11,6 +11,7 @@ import { callBackend, startBackend, stopBackend } from './lib/backend';
 import { queueTrackLink } from './lib/track-links';
 import { showWindow, watchTrayWindow } from './lib/window-tray';
 import { coverIdFromUrl } from '../src/lib/covers';
+import { serveAudioStream } from './lib/media-protocol';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -34,6 +35,7 @@ if (process.platform === 'linux') {
 
 protocol.registerSchemesAsPrivileged([
 	{ scheme: 'zeta-app', privileges: { standard: true, secure: true, supportFetchAPI: true } },
+	{ scheme: 'zeta-media', privileges: { standard: true, secure: true, stream: true, corsEnabled: true, supportFetchAPI: true } },
 	// Embedded cover art, served on demand (see src/lib/covers.ts). CORS-enabled
 	// so the renderer can sample covers for colours and WebGL textures.
 	{ scheme: 'zeta-cover', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } },
@@ -119,6 +121,7 @@ app.whenReady().then(() => {
 	if (!primaryInstance) return;
 	// Spin the backend up first so it's warm by the time the UI asks for data.
 	startBackend();
+	protocol.handle('zeta-media', serveAudioStream);
 
 	protocol.handle('zeta-cover', async (request) => {
 		const cover = await callBackend<{ data: Uint8Array; mimetype: string } | null>('musicCover', [

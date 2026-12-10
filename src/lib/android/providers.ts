@@ -1,3 +1,4 @@
+import { requestCache } from '../request-cache';
 import { CapacitorHttp } from '@capacitor/core';
 import { Song as Saavn } from '@saavn-labs/sdk';
 import { Innertube, Parser, Platform } from 'youtubei.js/web';
@@ -72,7 +73,7 @@ export async function search(query: string, provider: MusicProvider): Promise<So
     return searchMusicSongs(async () => (await yt()).music, new Set<string>(), query, provider);
 }
 
-export async function videoStream(videoId: string): Promise<VideoStreamInfo> {
+export async function videoStream(videoId: string, quality: 'auto' | 'high' = 'high'): Promise<VideoStreamInfo> {
     if (!/^[\w-]{11}$/.test(videoId)) throw new Error('Invalid YouTube video ID.');
     const tube = await ytPlayer();
     const token = await (await import('./potoken')).mintPoToken(videoId);
@@ -80,28 +81,29 @@ export async function videoStream(videoId: string): Promise<VideoStreamInfo> {
     const adaptive = info.streaming_data?.adaptive_formats ?? [];
     const muxed = info.streaming_data?.formats ?? [];
 
-    const vp9 = adaptive
-        .filter((f: any) => f.has_video && !f.has_audio && f.mime_type?.includes('video/webm') && (f.height ?? 0) <= 720)
-        .sort((a: any, b: any) => (b.height ?? 0) - (a.height ?? 0) || (b.bitrate ?? 0) - (a.bitrate ?? 0));
-    const mp4Video = adaptive
-        .filter((f: any) => f.has_video && !f.has_audio && f.mime_type?.includes('video/mp4') && (f.height ?? 0) <= 720)
-        .sort((a: any, b: any) => (b.height ?? 0) - (a.height ?? 0) || (b.bitrate ?? 0) - (a.bitrate ?? 0));
+    const media = document.createElement('video');
+    const playableVideo = adaptive.filter(f => f.has_video && !f.has_audio && (f.height ?? 0) <= 1080 && media.canPlayType(f.mime_type));
+    // At equal resolution prefer AVC, which Android phones commonly decode in hardware.
+    const isAvc = (mime: string) => Number(mime.includes('avc1'));
+    const adaptiveVideo = playableVideo.sort((a, b) => (b.height ?? 0) - (a.height ?? 0)
+        || isAvc(b.mime_type) - isAvc(a.mime_type) || (b.bitrate ?? 0) - (a.bitrate ?? 0))[0];
     const progVideo = muxed
         .filter((f: any) => f.has_video && f.has_audio)
         .sort((a: any, b: any) => (b.height ?? 0) - (a.height ?? 0));
 
-    const videoFmt = progVideo[0] ?? vp9[0] ?? mp4Video[0];
+    const videoFmt = quality === 'high' && (adaptiveVideo?.height ?? 0) > (progVideo[0]?.height ?? 0)
+        ? adaptiveVideo : progVideo[0] ?? adaptiveVideo;
     if (!videoFmt) throw new Error('No playable video stream was found for this song.');
 
     const videoUrl = `${await videoFmt.decipher(tube.session.player)}&pot=${encodeURIComponent(token)}`;
     let audioUrl: string | undefined;
     if (!videoFmt.has_audio) {
         const audioFmt = adaptive
-            .filter((f: any) => f.has_audio && !f.has_video)
-            .sort((a: any, b: any) => (b.bitrate ?? 0) - (a.bitrate ?? 0))[0];
-        if (audioFmt) {
-            audioUrl = `${await audioFmt.decipher(tube.session.player)}&pot=${encodeURIComponent(token)}`;
-        }
+            .filter(f => f.has_audio && !f.has_video && media.canPlayType(f.mime_type))
+            .sort((a, b) => Number(b.mime_type.includes('mp4a')) - Number(a.mime_type.includes('mp4a'))
+                || (b.bitrate ?? 0) - (a.bitrate ?? 0))[0];
+        if (!audioFmt) throw new Error('No compatible video audio track is available.');
+        audioUrl = `${await audioFmt.decipher(tube.session.player)}&pot=${encodeURIComponent(token)}`;
     }
 
     return {
@@ -178,6 +180,15 @@ function audioOrder<T>(formats: T[], quality: AudioQuality, bitrate: (format: T)
     return [...new Set([...(best ? [best] : []), ...formats.toSorted((a, b) => rank(bitrate(a)) - rank(bitrate(b)))])];
 }
 
+const firstAudioInfo = requestCache<string, Awaited<ReturnType<Innertube['getBasicInfo']>>>(90_000, 4);
+async function firstAudioLookup(videoId: string) {
+    return firstAudioInfo(videoId, async () => (await ytPlayer()).getBasicInfo(videoId, { client: 'TV_SIMPLY' }));
+}
+
+export async function prepareAudio(id: string) {
+    await firstAudioLookup(id.slice(3));
+}
+
 export async function* resolveAudioCandidates(id: string, quality: AudioQuality = 'best'): AsyncGenerator<AudioCandidate> {
     if (id.startsWith('js:')) {
         const song = (await Saavn.getById({ songIds: id.slice(3) })).songs?.[0];
@@ -194,7 +205,7 @@ export async function* resolveAudioCandidates(id: string, quality: AudioQuality 
     const tube = await ytPlayer();
     for (const client of ['TV_SIMPLY', 'MWEB', 'WEB_EMBEDDED', 'VISIONOS', 'YTMUSIC', 'WEB', 'ANDROID_VR'] as const) {
         try {
-            const info = await tube.getBasicInfo(videoId, { client });
+            const info = client === 'TV_SIMPLY' ? await firstAudioLookup(videoId) : await tube.getBasicInfo(videoId, { client });
             const data = info.streaming_data;
             if (!data) continue;
             const audio = data.adaptive_formats.filter((format) => format.has_audio && !format.has_video);

@@ -6,7 +6,7 @@ import { Song as Saavn } from '@saavn-labs/sdk';
 
 import { copyFileSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
-import { rename, unlink, writeFile } from 'node:fs/promises';
+import { realpath, rename, unlink, writeFile } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { basename, dirname, extname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
@@ -33,6 +33,8 @@ import { createVFS, type VFS } from '../lib/vfs';
 import { getConfig, saveConfig } from '../lib/config';
 import { invalidatePoToken, mintPoToken } from '../lib/potoken';
 import { downloadWithYtDlp, readYoutubeCookies, YoutubeCookiesError } from '../lib/yt-dlp';
+import { trustedAudioUrl, AUDIO_OPENING_BYTES } from '../lib/media-url';
+import { requestCache } from '../../src/lib/request-cache';
 import { findBrowserProfiles } from '../lib/browser-profiles';
 import { MetadataStore, embedMp4Tags, readAudioTags, type IndexRecord } from '../lib/metadata';
 import { buildMuzzaBackup, parseMuzzaBackup, readMuzzaEventsFromDb, type MuzzaEvent } from '../lib/muzza';
@@ -150,9 +152,18 @@ async function reloadStorage(): Promise<void> {
 let youtubeCatalog: Promise<Innertube> | undefined;
 let youtubePlayer: Promise<Innertube> | undefined;
 
+function fetchDeadline(input: Parameters<typeof fetch>[0], init: RequestInit | undefined, ms: number): RequestInit {
+    const deadline = AbortSignal.timeout(ms);
+    const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+    return { ...init, signal: signal ? AbortSignal.any([deadline, signal]) : deadline };
+}
+
 function getYoutubeCatalog() {
     // Search and discovery can run even when the player script is unavailable.
-    return youtubeCatalog ??= Innertube.create({ retrieve_player: false }).catch((error) => {
+    return youtubeCatalog ??= Innertube.create({
+        retrieve_player: false,
+        fetch: (input, init) => fetch(input, fetchDeadline(input, init, 6500)),
+    }).catch((error) => {
         youtubeCatalog = undefined;
         throw error;
     });
@@ -162,9 +173,10 @@ async function getYoutubeMusic() { return (await getYoutubeCatalog()).music; }
 
 const fetchYoutubePlayer: typeof fetch = (input, init) => {
     const url = input instanceof Request ? input.url : String(input);
+    const request = fetchDeadline(input, init, 8000);
     // This public response can exceed the backend's Node header limit.
-    if (url === 'https://www.youtube.com/iframe_api') return net.fetch(url, init);
-    return fetch(input, init);
+    if (url === 'https://www.youtube.com/iframe_api') return net.fetch(url, request);
+    return fetch(input, request);
 };
 
 function getYoutubePlayer() {
@@ -224,6 +236,7 @@ const YT_STREAM_CHUNK = 5 * 1024 * 1024;
 async function streamRangedUrl(url: string, contentLength: number): Promise<ReadableStream<Uint8Array>> {
     const firstEnd = Math.min(YT_STREAM_CHUNK - 1, contentLength - 1);
     const firstResponse = await fetch(url, {
+        signal: AbortSignal.timeout(22_000),
         headers: {
             Range: `bytes=0-${firstEnd}`,
             Origin: 'https://music.youtube.com',
@@ -249,6 +262,7 @@ async function streamRangedUrl(url: string, contentLength: number): Promise<Read
             }
             const end = Math.min(position + YT_STREAM_CHUNK - 1, contentLength - 1);
             const res = await fetch(url, {
+                signal: AbortSignal.timeout(22_000),
                 headers: {
                     Range: `bytes=${position}-${end}`,
                     Origin: 'https://music.youtube.com',
@@ -284,7 +298,11 @@ async function streamRangedUrl(url: string, contentLength: number): Promise<Read
  * `.m4a` — a mislabelled container that won't play everywhere and that TagLib
  * can't tag. We ask for `mp4` first and only fall back to any container.
  */
-async function downloadYtAudio(yt: Innertube, videoId: string, quality: AudioQuality = 'best'): Promise<ReadableStream<Uint8Array>> {
+type ResolvedAudio = { url: string; mimetype: string; mediaLength: number; opening: Uint8Array };
+type NativeAudio = { body: ReadableStream<Uint8Array> } | ResolvedAudio;
+class BufferedAudioRequired extends Error {}
+
+async function downloadYtAudio(yt: Innertube, videoId: string, quality: AudioQuality = 'best', progressive = false): Promise<NativeAudio> {
     // Prefer YouTube Music's client (clean audio-only formats), then plain web.
     const clients: Array<'YTMUSIC' | 'WEB'> = ['YTMUSIC', 'WEB'];
     const formatAttempts: Array<Record<string, unknown>> = [
@@ -294,6 +312,7 @@ async function downloadYtAudio(yt: Innertube, videoId: string, quality: AudioQua
 
     const pot = await mintPoToken(videoId);
     let lastErr: any;
+    let needsBuffer = false;
 
     for (const client of clients) {
         let info;
@@ -332,23 +351,46 @@ async function downloadYtAudio(yt: Innertube, videoId: string, quality: AudioQua
             }
         }
 
-        for (const format of attempts) {
+        // Many formats fail together when the player session is blocked.
+        // Try the best alternatives without delaying the downloader fallback.
+        for (const format of attempts.slice(0, 2)) {
             try {
                 if (!format.url && !format.signature_cipher && !format.cipher) continue;
                 const url = `${await format.decipher(yt.session.player)}&pot=${pot}`;
+                const mimetype = format.mime_type.split(';')[0];
+                if (progressive && trustedAudioUrl(url, mimetype)) {
+                    const response = await fetch(url, {
+                        redirect: 'error', signal: AbortSignal.timeout(6500),
+                        headers: { Range: `bytes=0-${AUDIO_OPENING_BYTES - 1}`, Origin: 'https://music.youtube.com', Referer: 'https://music.youtube.com/' },
+                    });
+                    const match = /^bytes 0-(\d+)\/(\d+)$/.exec(response.headers.get('content-range') || '');
+                    const size = Number(match?.[2]);
+                    const count = Math.min(size, AUDIO_OPENING_BYTES);
+                    if (response.status !== 206 || !Number.isSafeInteger(size) || size < 1 || Number(match?.[1]) !== count - 1
+                        || Number(response.headers.get('content-length')) !== count) {
+                        await response.body?.cancel();
+                        if (response.ok) needsBuffer = true;
+                        throw new Error('The source could not serve the opening audio range.');
+                    }
+                    const opening = new Uint8Array(await response.arrayBuffer());
+                    if (opening.length !== count) throw new Error('Incomplete opening audio range.');
+                    return { url, mimetype, mediaLength: size, opening };
+                }
+                if (progressive) { needsBuffer = true; continue; }
                 const contentLength = Number(format.content_length) || 0;
                 if (!contentLength) {
                     // Without a known length we can't page ranges; fetch whole.
-                    const res = await fetch(`${url}`);
+                    const res = await fetch(`${url}`, { signal: AbortSignal.timeout(22_000) });
                     if (!res.ok || !res.body) throw new Error(`YouTube stream returned ${res.status}`);
-                    return res.body;
+                    return { body: res.body };
                 }
-                return await streamRangedUrl(url, contentLength);
+                return { body: await streamRangedUrl(url, contentLength) };
             } catch (err: any) {
                 lastErr = err;
             }
         }
     }
+    if (needsBuffer) throw new BufferedAudioRequired('This source needs buffered playback.');
     throw lastErr ?? new Error(`YouTube did not provide a decipherable audio format for ${videoId}`);
 }
 
@@ -363,10 +405,25 @@ async function webStreamToBuffer(stream: ReadableStream<Uint8Array>): Promise<Bu
     return Buffer.concat(chunks);
 }
 
-async function fetchYoutubeAudio(videoId: string, quality: AudioQuality): Promise<Buffer> {
+// A settled search and a click on the same result share one bounded opening request.
+const cachedOpening = requestCache<string, ResolvedAudio>(90_000, 4);
+function audioOpening(videoId: string, quality: AudioQuality) {
+    return cachedOpening(`${quality}:${videoId}`, async () => {
+        const result = await downloadYtAudio(await getYoutubePlayer(), videoId, quality, true);
+        if (!('opening' in result)) throw new Error('No progressive audio available.');
+        return result;
+    });
+}
+
+let preferDownloaderUntil = 0;
+
+async function fetchYoutubeAudio(videoId: string, quality: AudioQuality): Promise<Buffer>;
+async function fetchYoutubeAudio(videoId: string, quality: AudioQuality, progressive: boolean): Promise<Buffer | ResolvedAudio>;
+async function fetchYoutubeAudio(videoId: string, quality: AudioQuality, progressive = false): Promise<Buffer | ResolvedAudio> {
     const { youtubeCookiesFile, youtubeBrowserProfileId } = getConfig();
     const downloadAsGuest = () => downloadWithYtDlp(videoId, quality, { cookiesFile: null });
     let cookieError: YoutubeCookiesError | undefined;
+    let downloaderError: unknown;
     try {
         if (youtubeBrowserProfileId) {
             const profile = (await findBrowserProfiles()).find(({ id }) => id === youtubeBrowserProfileId);
@@ -382,20 +439,29 @@ async function fetchYoutubeAudio(videoId: string, quality: AudioQuality): Promis
         catch { /* Try the built-in player before reporting the cookie error. */ }
     }
 
+    if (!cookieError && Date.now() < preferDownloaderUntil) {
+        try { return await downloadAsGuest(); }
+        catch (error) { downloaderError = error; preferDownloaderUntil = 0; }
+    }
     const session = getYoutubePlayer();
     try {
-        return await webStreamToBuffer(await downloadYtAudio(await session, videoId, quality));
-    } catch {
-        // Refresh the BotGuard minter and playback session once before falling back to yt-dlp.
-        try {
-            invalidatePoToken();
-            if (youtubePlayer === session) youtubePlayer = undefined;
-            return await webStreamToBuffer(await downloadYtAudio(await getYoutubePlayer(), videoId, quality));
-        } catch {
-            /* fall through to yt-dlp */
+        await session;
+        if (progressive && !cookieError) {
+            try { return await audioOpening(videoId, quality); }
+            catch (error) { if (!(error instanceof BufferedAudioRequired)) throw error; }
         }
+        const native = await downloadYtAudio(await session, videoId, quality);
+        return 'body' in native ? await webStreamToBuffer(native.body) : native;
+    } catch {
+        // Reset for the next attempt, but don't make this track wait for the
+        // entire native path twice before trying the downloader.
+        invalidatePoToken();
+        if (youtubePlayer === session) youtubePlayer = undefined;
         if (cookieError) throw cookieError;
-        return downloadAsGuest();
+        if (downloaderError) throw downloaderError;
+        const audio = await downloadAsGuest();
+        preferDownloaderUntil = Date.now() + 5 * 60_000;
+        return audio;
     }
 }
 
@@ -1153,7 +1219,7 @@ export const routes = {
         return searchMusicSongs(getYoutubeMusic, downloaded, query, provider);
     },
 
-    async musicVideoStream(videoId: string): Promise<VideoStreamInfo> {
+    async musicVideoStream(videoId: string, quality: 'auto' | 'high' = 'high'): Promise<VideoStreamInfo> {
         if (!/^[\w-]{11}$/.test(videoId)) throw new Error('Invalid YouTube video ID.');
         const yt = await getYoutubePlayer();
         const pot = await mintPoToken(videoId);
@@ -1161,8 +1227,7 @@ export const routes = {
         const adaptive = info.streaming_data?.adaptive_formats ?? [];
         const muxed = info.streaming_data?.formats ?? [];
 
-        // Prefer VP9 WebM (decoded natively by every Chromium/Electron build) up to 1080p,
-        // then H.264 MP4 adaptive, then progressive MP4.
+        // Prefer a single audio/video stream. Fall back to adaptive video up to 1080p.
         const vp9 = adaptive
             .filter((f: any) => f.has_video && !f.has_audio && f.mime_type?.includes('video/webm') && (f.height ?? 0) <= 1080)
             .sort((a: any, b: any) => (b.height ?? 0) - (a.height ?? 0) || (b.bitrate ?? 0) - (a.bitrate ?? 0));
@@ -1173,7 +1238,9 @@ export const routes = {
             .filter((f: any) => f.has_video && f.has_audio)
             .sort((a: any, b: any) => (b.height ?? 0) - (a.height ?? 0));
 
-        const videoFmt = vp9[0] ?? mp4Video[0] ?? progVideo[0];
+        const adaptiveVideo = (mp4Video[0]?.height ?? 0) > (vp9[0]?.height ?? 0) ? mp4Video[0] : vp9[0] ?? mp4Video[0];
+        const videoFmt = quality === 'high' && (adaptiveVideo?.height ?? 0) > (progVideo[0]?.height ?? 0)
+            ? adaptiveVideo : progVideo[0] ?? adaptiveVideo;
         if (!videoFmt) throw new Error('No playable video stream was found for this song.');
 
         const videoUrl = `${await videoFmt.decipher(yt.session.player)}&pot=${encodeURIComponent(pot)}`;
@@ -1244,13 +1311,23 @@ export const routes = {
      * local. Pure search results (no index record) stay off-disk — they only
      * live in the frontend cache until explicitly added to a playlist.
      */
+    async musicPreparePlayback(id: string, quality: AudioQuality) {
+        if (!/^yt:[\w-]{11}$/.test(id) || !isAudioQuality(quality)) return;
+        const config = getConfig();
+        if (config.youtubeCookiesFile || config.youtubeBrowserProfileId || Date.now() < preferDownloaderUntil) return;
+        await ensureStorage();
+        if (await metadata.get(id)) return;
+        await audioOpening(id.slice(3), quality);
+    },
+
     async musicStream(
         id: string,
         encryptedJioSaavnUrl?: string,
         persist: boolean = true,
         _track?: Song,
         quality: AudioQuality = 'best',
-    ): Promise<Stream> {
+        progressive = false,
+    ): Promise<Stream & { mediaLength?: number; opening?: Uint8Array; localAudioPath?: string }> {
         if (!isAudioQuality(quality)) throw new Error('Invalid streaming quality.');
         // Downloaded/local songs must not wait on the YouTube client starting up.
         await ensureStorage();
@@ -1260,12 +1337,19 @@ export const routes = {
 
         // Already downloaded? Serve from storage.
         const record = await metadata.get(id);
-        if (record?.file && (await vfs.exists(record.file))) {
-            return {
-                data: new Uint8Array(await vfs.readFile(record.file)),
-                mimetype: audioMimetype(record.file),
-                savedToDisk: true,
-            };
+        const file = record?.file ?? ((protocol === 'fs' || protocol === 'local') ? cleanId : undefined);
+        if (file && await vfs.exists(file)) {
+            const mimetype = audioMimetype(file);
+            const local = vfs.localPath(file);
+            if (progressive && local && isAudioFile(file)) {
+                const root = await realpath(vfs.localPath('')!);
+                const path = await realpath(local);
+                const rel = relative(root, path);
+                if (rel && !rel.startsWith('..' + sep) && rel !== '..' && !isAbsolute(rel) && isAudioFile(path)) {
+                    return { data: new Uint8Array(), mimetype, localAudioPath: path, savedToDisk: true };
+                }
+            }
+            return { data: new Uint8Array(await vfs.readFile(file)), mimetype, savedToDisk: true };
         }
 
         let audio: Buffer;
@@ -1273,13 +1357,12 @@ export const routes = {
 
         switch (protocol) {
             case 'fs':
-            case 'local': {
-                const file = cleanId;
-                if (!(await vfs.exists(file))) throw new Error(`Track ${file} not found in music directory`);
-                return { data: new Uint8Array(await vfs.readFile(file)), mimetype: audioMimetype(file), savedToDisk: true };
-            }
+            case 'local':
+                throw new Error(`Track ${cleanId} not found in music directory`);
             case 'yt': {
-                audio = await fetchYoutubeAudio(cleanId, quality);
+                const source = await fetchYoutubeAudio(cleanId, quality, progressive && (!persist || !record));
+                if (!Buffer.isBuffer(source)) return { data: new Uint8Array(), ...source };
+                audio = source;
                 break;
             }
             case 'js': {

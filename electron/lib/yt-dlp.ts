@@ -70,6 +70,7 @@ export async function downloadWithYtDlp(
     try {
         const args = [
             '--ignore-config', '--no-playlist', '--no-progress', '--js-runtimes', 'node',
+            '--socket-timeout', '8', '--retries', '1', '--extractor-retries', '1',
             '--format', 'bestaudio[ext=m4a][protocol=https]',
             '--format-sort-force',
             '--format-sort', quality === 'best' ? 'abr' : `abr:${MAX_BITRATE_KBPS[quality]}`,
@@ -87,7 +88,7 @@ export async function downloadWithYtDlp(
             args.push('--cookies', privateCopy);
         }
 
-        const executable = await managedYtDlp() ?? ytDlpCommand;
+        let executable = await managedYtDlp(false) ?? ytDlpCommand;
         const url = `https://www.youtube.com/watch?v=${videoId}`;
         const options = {
             cwd: temp,
@@ -99,7 +100,14 @@ export async function downloadWithYtDlp(
         };
         const downloadAudio = (extraArgs: string[] = []) =>
             execFileAsync(executable, [...args, ...extraArgs, '--', url], options);
-        const download = downloadAudio().catch((error: NodeJS.ErrnoException & { stderr?: Buffer; killed?: boolean }) => {
+        const first = downloadAudio().catch(async (error: NodeJS.ErrnoException) => {
+            if (error.code !== 'ENOENT' || executable !== ytDlpCommand) throw error;
+            const installed = await managedYtDlp();
+            if (!installed) throw error;
+            executable = installed;
+            return downloadAudio();
+        });
+        const download = first.catch((error: NodeJS.ErrnoException & { stderr?: Buffer; killed?: boolean }) => {
             if (error.killed || !LEGACY_PLAYER_ERROR.test(error.stderr?.toString() ?? '')) throw error;
             // yt-dlp 2026.11.23 switched player JS variants to fix this solver crash.
             // Apply the same switch on older versions, retaining the selected cookies.

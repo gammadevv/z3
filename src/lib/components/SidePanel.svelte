@@ -22,8 +22,10 @@
     import { artistNames, formatTime } from "$lib/utils";
     import { flip } from "svelte/animate";
     import { fly } from "svelte/transition";
+    import { prefersReducedMotion } from "svelte/motion";
     import type { Song } from "$lib/schema";
 
+    let { embedded = false }: { embedded?: boolean } = $props();
     const upcoming = $derived(getUpcomingContext(60));
     const track = $derived(playerState.currentTrack);
 
@@ -72,7 +74,7 @@
     </div>
 {/snippet}
 
-<aside class="panel" use:liquidGlass={{ enabled: ui.glassOn, depth: 16, blur: 11 }} transition:fly={{ x: 60, duration: 420, opacity: 0 }}>
+<aside class="panel" class:embedded class:lyric-panel={ui.sidePanel === 'lyrics'} aria-label={ui.sidePanel === 'lyrics' ? 'Lyrics' : 'Queue'} use:liquidGlass={{ enabled: ui.glassOn && !embedded, depth: 16, blur: 11 }} transition:fly={{ x: 24, duration: ui.lite || prefersReducedMotion.current ? 0 : 245, opacity: 0.2 }}>
     <header>
         <div class="segmented">
             <button aria-pressed={ui.sidePanel === "queue"} onclick={() => (ui.sidePanel = "queue")}>
@@ -196,6 +198,12 @@
 </aside>
 
 <style>
+    .panel.embedded { grid-area:inspector; position:relative; inset:auto; width:auto; min-height:0; border-radius:12px; background:#16151a; box-shadow:none; backdrop-filter:none; }
+    .panel.embedded.lyric-panel { background:linear-gradient(150deg, color-mix(in srgb, var(--art-1) 19%, #18171a), #151419 76%); }
+    .embedded .lyrics-wrap { padding-inline:18px; }
+    @media (max-width:1120px) {
+        .panel.embedded { position:absolute; z-index:80; top:calc(var(--workspace-bar-h) + 8px); right:10px; bottom:92px; width:min(355px,calc(100vw - 20px)); box-shadow:0 16px 50px #0009; }
+    }
     .panel {
         position: fixed;
         z-index: 40;

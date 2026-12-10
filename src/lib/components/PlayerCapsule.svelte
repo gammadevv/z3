@@ -27,6 +27,7 @@
         isRadioContext,
     } from "$lib/state/player.svelte";
     import { libraryState } from "$lib/state/library.svelte";
+    import { wayship } from "$lib/state/wayship.svelte";
     import { peers } from "$lib/state/peers.svelte";
     import { ui, type MenuItem } from "$lib/state/ui.svelte";
     import { toasts } from "$lib/state/toast.svelte";
@@ -35,6 +36,10 @@
     import { sendArt, receiveArt } from "$lib/transitions";
     import { artistNames, formatTime } from "$lib/utils";
     import { slide } from "svelte/transition";
+    import GlassMaterial from "./GlassMaterial.svelte";
+    import type { Song } from "$lib/schema";
+
+    let { docked = false }: { docked?: boolean } = $props();
 
     // A guest acting as a remote control (connected, not playing out loud) shows
     // and controls the other device's playback. The transport functions route
@@ -55,6 +60,7 @@
     const radioAction = $derived(paused ? "Tune in" : "Stop radio");
     const fav = $derived(track ? libraryState.isFavourite(track.id) : false);
     const pct = $derived(duration ? (time / duration) * 100 : 0);
+    let volumeOpen = $state(false);
     const volumeIcon = $derived(volume === 0 ? "volume-x" : volume < 0.4 ? "volume-1" : "volume-2");
 
     let glowEl = $state<HTMLDivElement>();
@@ -83,7 +89,7 @@
     // The glow follows the music's loudness and kicks. Lite mode has no glow or
     // pulse, so it doesn't subscribe: the audio analysis loop can then stop.
     $effect(() => {
-        if (ui.lite) {
+        if (ui.lite || docked) {
             if (capsuleEl) capsuleEl.style.scale = "";
             return;
         }
@@ -117,6 +123,27 @@
         ui.openMenuAt(anchor, items);
     }
 
+    function deviceMenu(): MenuItem[] {
+        const devices = wayship.orderedPeers.filter(peer => peer.meta?.playbackTransfer === 1 && !peers.links.some(l => l.wayshipPeerId === peer.peer_id && l.mode !== "sync"));
+        if (!devices.length || remote || live) return [];
+        return [{ label: "Move playback to…", icon: "headphones", submenu: devices.map(peer => ({
+            label: peer.device_name, action: () => wayship.sendPlaybackTransfer(peer.peer_id, "playback").catch(error => toasts.error(error)),
+        })) }];
+    }
+
+    function desktopMenu(anchor: Element, song: Song) {
+        ui.openMenuAt(anchor, [
+            ...(!live ? [
+                { label: "Shuffle", icon: "shuffle" as const, checked: playerState.shuffle, action: toggleShuffle },
+                { label: `Repeat · ${playerState.repeat}`, icon: "repeat" as const, action: cycleRepeat },
+            ] : []),
+            ...deviceMenu(),
+            { label: "Visualizer", icon: "audio-waveform", action: () => ui.openNowPlaying("visualizer") },
+            { label: "Sleep timer", icon: "moon", action: () => sleepMenu(anchor) },
+            ...(!live ? [{ separator: true } as const, ...trackMenu(song, { playlist: playerState.currentPlaylist })] : []),
+        ]);
+    }
+
     let now = $state(Date.now());
     $effect(() => {
         if (typeof ui.sleepAt !== "number") return;
@@ -126,6 +153,69 @@
     const sleepLeft = $derived(typeof ui.sleepAt === "number" ? Math.max(0, Math.ceil((ui.sleepAt - now) / 60000)) : null);
 </script>
 
+{#if docked}
+    <div class="desktop-player" aria-label="Playback controls">
+        <GlassMaterial enabled={ui.glassOn && !ui.nowPlayingOpen} />
+        {#if track}
+            <div class="controls">
+                <div class="desktop-song">
+                <button type="button" class="disc" aria-label={live ? "Open radio" : "Open now playing"} onclick={openPlayer}>
+                    {#if live}<span class="radio-art"><Icon name="radio" /></span>
+                    {:else}<Cover thumbnails={track.thumbnails} title={track.title} size={42} radius="10px" />{/if}
+                </button>
+                <button type="button" class="track-name" onclick={openPlayer} title={track.title}>
+                    <strong class="ellipsis">{track.title}</strong>
+                    <small class="ellipsis">{live ? loading ? "Tuning in…" : paused ? "Radio stopped" : "Live broadcast" : artistNames(track)}</small>
+                </button>
+                </div>
+                <div class="desktop-transport">
+                <div class="transport">
+                    {#if !live || isPreviousTrackAvailable()}
+                        <button type="button" class="icon-btn sm" title="Previous" aria-label="Previous" onclick={previousTrack}><Icon name="skip-back" /></button>
+                    {/if}
+                    <button type="button" class="desktop-play" title={live ? radioAction : paused ? "Play" : "Pause"} aria-label={live ? radioAction : paused ? "Play" : "Pause"} disabled={loading && !live} onclick={togglePlay}>
+                        {#if loading && !live}<span class="spin"><Icon name="loader-circle" /></span>
+                        {:else}<Icon name={live ? paused ? "play" : "square" : paused ? "play" : "pause"} />{/if}
+                    </button>
+                    {#if !live || hasNext}
+                        <button type="button" class="icon-btn sm" title="Next" aria-label="Next" disabled={!hasNext} onclick={nextTrack}><Icon name="skip-forward" /></button>
+                    {/if}
+                </div>
+                {#if !live}
+                    <div class="desktop-seek">
+                        <span>{formatTime(time)}</span>
+                        <Slider value={time} max={duration || track.duration || 0} onchange={seek} format={formatTime} label="Playback position" />
+                        <span>{formatTime(duration || track.duration || 0)}</span>
+                    </div>
+                {:else}<span class="live-tag"><span class="signal-dot" class:on={!paused && !loading}></span> Anomaly FM</span>{/if}
+                </div>
+                <div class="desktop-tools">
+                    {#if !live}
+                        <button type="button" class="icon-btn sm desktop-fav" class:is-fav={fav} aria-pressed={fav} aria-label="Favourite" title="Favourite" onclick={() => libraryState.toggleFavourite(track)}><Icon name="heart" /></button>
+                        <button type="button" class="icon-btn sm" class:on={ui.sidePanel === "lyrics"} aria-pressed={ui.sidePanel === "lyrics"} title="Lyrics (Y)" aria-label="Lyrics" onclick={() => ui.toggleSidePanel("lyrics")}><Icon name="mic-vocal" /></button>
+                    {/if}
+                    {@render queueControl()}
+                    <details class="desktop-volume" bind:open={volumeOpen}>
+                        <summary class="icon-btn sm" title="Volume" aria-label="Volume"><Icon name={volumeIcon} /></summary>
+                        <div class="volume-flyout">
+                            {#if volumeOpen && ui.glassOn}<GlassMaterial enabled radius={10} />{/if}
+                            <button type="button" class="icon-btn sm" title="Mute" aria-label="Mute" onclick={toggleMute}><Icon name={volumeIcon} /></button>
+                            <Slider value={volume} max={1} live onchange={setVolume} format={(v) => `${Math.round(v * 100)}%`} label="Volume" />
+                        </div>
+                    </details>
+                    <button type="button" class="icon-btn sm" title="Player options" aria-label="Player options" onclick={(event) => desktopMenu(event.currentTarget, track)}><Icon name="ellipsis" /></button>
+                </div>
+            </div>
+        {:else}
+            <div class="desktop-idle">
+                <span class="idle-mark" aria-hidden="true"><Icon name="music-2" /></span>
+                <span><strong>Nothing playing</strong><small>Pick a track to start listening</small></span>
+                <a class="icon-btn sm" href="/music/search" title="Search" aria-label="Search"><Icon name="search" /></a>
+                {@render queueControl()}
+            </div>
+        {/if}
+    </div>
+{:else}
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
     class="capsule"
@@ -237,7 +327,7 @@
                             <button class="icon-btn sm" class:on={ui.sidePanel === "lyrics"} title="Lyrics (Y)" onclick={() => ui.toggleSidePanel("lyrics")}><Icon name="mic-vocal" /></button>
                             {@render queueControl()}
                             {@render visualizerControl()}
-                            <button class="icon-btn sm" title="More" onclick={(e) => ui.openMenuAt(e.currentTarget, trackMenu(track, { playlist: playerState.currentPlaylist }))}><Icon name="ellipsis" /></button>
+                            <button class="icon-btn sm" title="More" onclick={(e) => ui.openMenuAt(e.currentTarget, [...deviceMenu(), ...trackMenu(track, { playlist: playerState.currentPlaylist })])}><Icon name="ellipsis" /></button>
                         </div>
                     {/if}
                     <div class="group vol">
@@ -260,6 +350,7 @@
         </a>
     {/if}
 </div>
+{/if}
 
 {#snippet queueControl()}
     <button class="icon-btn sm" class:on={ui.sidePanel === "queue"} title="Queue (Q)" onclick={() => ui.toggleSidePanel("queue")}><Icon name="list-music" /></button>
@@ -270,6 +361,53 @@
 {/snippet}
 
 <style>
+    .desktop-player { container-type:inline-size; isolation:isolate; position:relative; z-index:60; margin:0 8px; border:1px solid var(--border); border-radius:23px; background:linear-gradient(140deg,#24212d,#17151e 70%); box-shadow:inset 0 1px rgb(255 255 255 / .10),0 7px 25px #0006; }
+    .controls, .desktop-idle { position:relative; z-index:1; display:grid; align-items:center; gap:8px; min-height:60px; padding:8px 10px; }
+    .controls { grid-template-columns:minmax(0,1fr) minmax(125px,32%) minmax(0,1fr); column-gap:12px; padding:5px 12px; }
+    .desktop-song { display:flex; align-items:center; gap:10px; min-width:0; }
+    .desktop-song .disc { flex:none; }
+    .desktop-transport { display:grid; justify-items:center; align-content:center; gap:0; }
+    .desktop-transport .desktop-seek { width:100%; }
+    .desktop-tools { justify-self:end; }
+    .disc { display:flex; width:42px; height:42px; background:transparent; border:0; padding:0; }
+    .track-name { min-width:0; display:grid; gap:3px; text-align:left; padding:0; border:0; background:none; color:var(--text); }
+    .track-name strong, .desktop-idle strong { font-size:13px; }
+    .track-name small, .desktop-idle small { display:block; color:var(--text-2); font-size:11px; }
+    .desktop-idle { grid-template-columns:auto minmax(0,1fr) auto auto; }
+    .transport,.desktop-tools { display:flex; align-items:center; gap:2px; }
+    .transport .icon-btn, .desktop-tools .icon-btn { width:28px; height:29px; }
+    .desktop-tools .is-fav { color:var(--accent); }
+    .desktop-tools .is-fav :global(svg) { fill:currentColor; }
+    .desktop-play { display:grid; place-items:center; width:34px; height:34px; border-radius:50%; color:#14101c; background:var(--text); border:0; }
+    .desktop-play :global(svg) { width:16px; height:16px; fill:currentColor; }
+    .desktop-play:disabled { opacity:.6; }
+    .desktop-play { transition:background .18s, scale .18s var(--ease-out); }
+    .desktop-play:hover:not(:disabled) { background:var(--accent); scale:1.07; }
+    .desktop-play:active:not(:disabled) { scale:.94; }
+    .desktop-seek { display:flex; align-items:center; gap:6px; min-width:0; font-size:10px; font-variant-numeric:tabular-nums; color:var(--text-2); }
+    .desktop-seek > span { flex:none; }
+    .live-tag { white-space:nowrap; color:var(--accent); font-size:11px; }
+    .desktop-volume { position:relative; }
+    .desktop-volume summary { list-style:none; cursor:pointer; }
+    .desktop-volume summary::-webkit-details-marker { display:none; }
+    .volume-flyout { position:absolute; right:-26px; bottom:calc(100% + 24px); width:154px; padding:6px 9px; display:flex; gap:5px; align-items:center; border-radius:10px; background:#262232; border:1px solid var(--border); box-shadow:0 9px 22px #0008; animation:volume-in .17s var(--ease-out) both; }
+    .volume-flyout > :global(button), .volume-flyout > :global(.slider) { position:relative; }
+    .volume-flyout::after { content:""; position:absolute; top:100%; right:35px; width:11px; height:6px; background:#262232; clip-path:polygon(0 0,100% 0,50% 100%); }
+    @keyframes volume-in { from { opacity:0; translate:0 4px; } }
+    @container (max-width:600px) {
+        .controls { grid-template-columns:minmax(0,1fr) minmax(92px,30%) auto; column-gap:8px; }
+        .desktop-fav { display:none; }
+        .desktop-seek { gap:4px; font-size:9px; }
+        .desktop-song { gap:6px; }
+    }
+    @container (max-width:430px) {
+        .desktop-volume { display:none; }
+        .controls { padding-inline:7px; gap:5px; }
+        .transport .icon-btn, .desktop-tools .icon-btn { width:24px; }
+        .desktop-song .disc { width:32px; height:32px; overflow:hidden; border-radius:8px; }
+        .desktop-song .disc :global(.cover) { max-width:100%; max-height:100%; }
+        .desktop-seek > span:last-child { display:none; }
+    }
     .radio-art {
         width: 100%;
         height: 100%;

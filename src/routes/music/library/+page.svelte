@@ -104,6 +104,13 @@
         </div>
     </header>
 
+    <nav class="library-views" aria-label="Library views">
+        <a class="btn" href="/music/library/songs"><Icon name="music-2" /> Songs</a>
+        <a class="btn" href="/music/library/albums"><Icon name="disc-3" /> Albums</a>
+        <a class="btn" href="/music/library/artists"><Icon name="mic-vocal" /> Artists</a>
+        <a class="btn" href="/music/library/downloads"><Icon name="download" /> Downloads</a>
+    </nav>
+
     <div class="toolbar">
         <label class="filter">
             <Icon name="search" />
@@ -161,6 +168,7 @@
 </div>
 
 <style>
+    .library-views { display:flex; flex-wrap:wrap; gap:7px; margin-bottom:16px; }
     .head {
         display: flex;
         align-items: flex-end;

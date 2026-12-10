@@ -3,6 +3,10 @@
     import QRCode from 'qrcode';
     import jsQR from 'jsqr';
     import { peers } from '$lib/state/peers.svelte';
+    import { ui } from '$lib/state/ui.svelte';
+    import { deviceTransfers } from '$lib/state/device-transfer.svelte';
+    import { playerState, getUpcomingTrack } from '$lib/state/player.svelte';
+    import { isLiveRadio } from '$lib/live-radio';
     import { wayship } from '$lib/state/wayship.svelte';
     import { toasts } from '$lib/state/toast.svelte';
     import { client } from '$lib/ephaptic';
@@ -165,17 +169,17 @@
     <div class="wayship-box">
         <div class="wayship-head">
             <div>
-                <span class="wayship-eyebrow">Wayship P2P Cloud Mesh</span>
-                <h2>Connect with Wayship</h2>
+                <span class="wayship-eyebrow">Zeta identity</span>
+                <h2>{wayship.connected ? "Signed in with Wayship" : "Sign in with Wayship"}</h2>
                 <p class="muted">
-                    Sign in on both devices to sync listening stats, playlists, and favourites. Start remote control from the device you want to keep playing.
+                    Sign in on both devices to share playlists, favourites and listening stats directly when both are online.
                 </p>
             </div>
             {#if wayship.connected}
-                <button class="btn" onclick={() => wayship.disconnect()}>Disconnect</button>
+                <button class="btn" onclick={() => wayship.disconnect()}>Sign out</button>
             {:else}
                 <button class="btn btn-primary" disabled={wayship.connecting} onclick={() => wayship.signInWithBrowser()}>
-                    {wayship.connecting ? 'Waiting for Wayship…' : 'Connect with Wayship'}
+                    {wayship.connecting ? 'Waiting for Wayship…' : 'Sign in with Wayship'}
                 </button>
             {/if}
         </div>
@@ -208,7 +212,7 @@
 
             {#if wayship.onlinePeers.length}
                 <div class="wayship-peers" role="list" aria-label="Online Wayship devices">
-                    {#each wayship.onlinePeers as wp (wp.peer_id)}
+                    {#each wayship.orderedPeers as wp (wp.peer_id)}
                         {@const linked = peers.links.find((l) => l.wayshipPeerId === wp.peer_id)}
                         {@const connected = linked?.connected === true}
                         {@const remote = linked?.mode === 'remote'}
@@ -223,6 +227,15 @@
                                 </small>
                             </div>
                             <div class="buttons">
+                                {#if wp.meta?.playbackTransfer === 1 && (!linked || linked.mode === 'sync')}
+                                    <button class="btn btn-primary" disabled={!playerState.currentTrack || isLiveRadio(playerState.currentTrack.id) || !!deviceTransfers.outgoing || !!deviceTransfers.incoming}
+                                        onclick={() => run(() => wayship.sendPlaybackTransfer(wp.peer_id, 'playback'))}>Move playback to {wp.device_name || "device"}</button>
+                                    <button class="btn" disabled={!getUpcomingTrack() || !!deviceTransfers.outgoing || !!deviceTransfers.incoming}
+                                        onclick={() => run(() => wayship.sendPlaybackTransfer(wp.peer_id, 'queue'))}>Send upcoming songs</button>
+                                {/if}
+                                <button class="btn" aria-pressed={wayship.pinnedPeer === wp.peer_id}
+                                    aria-label={`${wayship.pinnedPeer === wp.peer_id ? 'Unpin' : 'Pin'} ${wp.device_name}`}
+                                    onclick={() => wayship.togglePin(wp.peer_id)}>{wayship.pinnedPeer === wp.peer_id ? "Unpin" : "Pin"}</button>
                                 {#if remote}
                                     <button class="btn" onclick={() => peers.disconnect(linked.id)}>Stop remote control</button>
                                 {:else}
@@ -240,7 +253,11 @@
                 <p class="muted">No other Zeta devices are online on your Wayship account right now. Open Zeta and connect Wayship on another device, then it will appear here.</p>
             {/if}
             <details class="diagnostics">
-                <summary>Wayship diagnostics</summary>
+                <summary>Device settings and diagnostics</summary>
+<button class="btn" onclick={async () => {
+                        const name = await ui.prompt("Rename this device", { value: wayship.deviceName, confirmLabel: "Save name" });
+                        if (name?.trim()) await run(() => wayship.renameDevice(name));
+                    }}>Rename this device</button>
                 <pre>{diagnosticsText}</pre>
                 <button class="btn" type="button" onclick={() => run(copyDiagnostics)}>{diagnosticsCopied ? 'Copied' : 'Copy diagnostics'}</button>
             </details>

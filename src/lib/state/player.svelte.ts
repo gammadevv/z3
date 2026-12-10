@@ -15,6 +15,7 @@ export interface CacheRecord {
     lyrics: string | null,
     /** The online lyrics lookup hasn't finished yet. */
     lyricsPending?: boolean,
+    lyricsRequested?: boolean,
 }
 
 /** off → stop at the end, all → wrap the context, one → repeat the current track. */
@@ -324,8 +325,34 @@ export function playTrack(track: Song) {
     playerState._anchorIndex = -1;
     playerState._fromQueue = false;
     setCurrent(track);
-    // A one-off song ends immediately, so line up what plays after it now.
-    queueMicrotask(refreshAutoplay);
+}
+
+type PlaybackArrival = { id: string; position: number; paused: boolean; finish: (success: boolean) => void };
+export let playbackArrival: PlaybackArrival | undefined;
+
+/** Resolve after the receiving audio engine can play the transferred track. */
+export function continuePlayback(song: Song, queue: Song[], position: number, paused: boolean): Promise<boolean> {
+    playbackArrival?.finish(false);
+    // Always use a fresh object so the engine processes even a same-song handoff.
+    const alreadyLoaded = playerState.currentTrack?.id === song.id && !!playerState.stream && !playerState.isLoading;
+    if (alreadyLoaded) {
+        playTrack(playerState.currentTrack!);
+        playerState.upNext = queue;
+        playerState.currentTime = position;
+        playerState.paused = paused;
+        return Promise.resolve(true);
+    }
+    return new Promise((resolve) => {
+        const timer = setTimeout(() => arrival.finish(false), 18_000);
+        const arrival: PlaybackArrival = { id: song.id, position, paused, finish(success) {
+            clearTimeout(timer);
+            if (playbackArrival === arrival) playbackArrival = undefined;
+            resolve(success);
+        } };
+        playbackArrival = arrival;
+        playTrack({ ...song });
+        playerState.upNext = queue;
+    });
 }
 
 /** Tune the local player without affecting a remote device's transport. */
@@ -512,7 +539,7 @@ async function stationRecommendations(seeds: Song[], known: Song[], limit: numbe
  */
 export async function refreshAutoplay() {
     const current = playerState.currentTrack;
-    if (!playerState.autoplay || !current || playerState.offlineRadio || isLiveRadio(current.id)) return;
+    if (!playerState.autoplay || !current || playerState.isLoading || playerState.offlineRadio || isLiveRadio(current.id)) return;
     if (remainingBeforeEnd() >= 2) return;
     const context = playerState.currentPlaylist;
     const inRadio = isRadioContext(context);
@@ -732,6 +759,15 @@ export function addToQueue(track: Song) {
     playerState.upNext = [...playerState.upNext, track];
 }
 
+export function addTracksToQueue(tracks: Song[]) {
+    if (!tracks.length) return;
+    if (!playerState.currentTrack) {
+        playTrack(tracks[0]);
+        tracks = tracks.slice(1);
+    }
+    if (tracks.length) playerState.upNext = [...playerState.upNext, ...tracks];
+}
+
 export function playNext(track: Song) {
     if (!playerState.currentTrack) {
         playTrack(track);
@@ -802,7 +838,34 @@ export function recordPlaybackWait(waitMs: number) {
     if (playerState.weakConnectionMode) weakConnection.observe(waitMs, performance.now());
 }
 
-export function loadTrack(track: Song | null): Promise<void> {
+/** Prepare one likely selection without starting playback or saving a song. */
+let preparingSelection = false;
+export function preparePlayback(track: Song) {
+    if (preparingSelection || track.isDownloaded || !track.id.startsWith('yt:') || cache.has(track.id)
+        || document.hidden || !navigator.onLine || playerState.weakConnectionMode) return;
+    const connection = (navigator as Navigator & { connection?: { saveData?: boolean; type?: string; effectiveType?: string } }).connection;
+    if (connection?.saveData || connection?.type === 'cellular' || /2g/.test(connection?.effectiveType ?? '')) return;
+    preparingSelection = true;
+    void client.musicPreparePlayback(track.id, getStreamingQuality()).catch(() => {}).finally(() => { preparingSelection = false; });
+}
+
+/** Background preloads only fetch audio. Look up lyrics once this song is selected. */
+export function loadTrackLyrics(track: Song) {
+    const record = cache.get(track.id);
+    if (!record || !record.lyricsPending || record.lyricsRequested) return;
+    record.lyricsRequested = true;
+    const embedded = record.lyrics;
+    void client.musicLyrics(slimSong($state.snapshot(track) as Song)).catch(() => null).then((found) => {
+        record.lyrics = betterLyrics(found, embedded);
+        record.lyricsPending = false;
+        if (cache.get(track.id) === record && playerState.currentTrack?.id === track.id && playerState.lyricsPending) {
+            playerState.lyrics = record.lyrics;
+            playerState.lyricsPending = false;
+        }
+    });
+}
+
+export function loadTrack(track: Song | null, progressive = true): Promise<void> {
     if (!track) return Promise.resolve();
     const hit = cache.get(track.id);
     if (hit) {
@@ -824,13 +887,7 @@ export function loadTrack(track: Song | null): Promise<void> {
     if (pending) return pending;
 
     const promise = (async () => {
-        // Lyrics the track already carries (e.g. imported from Muzza) are used
-        // straight away. Unless they're already word-synced, still look online:
-        // a better version (word-by-word, or synced instead of plain) may exist.
         const embedded = track.lyrics ?? null;
-        const lookup = hasWordTimings(embedded)
-            ? Promise.resolve(null)
-            : client.musicLyrics(slimSong($state.snapshot(track) as Song)).catch(() => null);
 
         // Only the audio gates playback. A stream failure propagates so callers
         // can surface it to the user.
@@ -842,26 +899,15 @@ export function loadTrack(track: Song | null): Promise<void> {
             quality === preferredQuality,
             slimSong($state.snapshot(track) as Song),
             quality,
+            progressive,
         );
 
         // If fetching this track also saved it to disk, reflect that in the library.
         if (stream.savedToDisk) libraryState.markDownloaded(track.id, track);
 
-        const record: CacheRecord = { lyrics: embedded, stream, lyricsPending: true };
+        const record: CacheRecord = { lyrics: embedded, stream, lyricsPending: !hasWordTimings(embedded) };
         cache.set(track.id, record);
         trimCache();
-
-        // Lyrics arrive whenever they're ready (they can take a while).
-        lookup.then((found) => {
-            record.lyrics = betterLyrics(found, embedded);
-            record.lyricsPending = false;
-            // (Compared by id: the player holds a reactive proxy of the stream,
-            // never the same object as record.stream.)
-            if (playerState.currentTrack?.id === track.id && playerState.lyricsPending) {
-                playerState.lyrics = record.lyrics;
-                playerState.lyricsPending = false;
-            }
-        });
     })().finally(() => inflight.delete(track.id));
 
     inflight.set(track.id, promise);

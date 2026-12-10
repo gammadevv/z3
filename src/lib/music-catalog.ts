@@ -534,25 +534,31 @@ export async function searchMusicSongs(
     const byMatch = query.match(/^(.+?)\s+by\s+(.+)$/i);
     const strippedQuery = byMatch ? `${byMatch[1].trim()} ${byMatch[2].trim()}` : null;
 
-    const [songRes, strippedSongRes, videoRes] = await Promise.allSettled([
-        yt.search(query, { type: 'song' }),
-        strippedQuery ? yt.search(strippedQuery, { type: 'song' }) : Promise.resolve(null),
-        yt.search(strippedQuery ?? query, { type: 'video' }),
-    ]);
+    const toSongs = (response: Awaited<ReturnType<YtMusicLike['search']>>, section: string, legacy: string) =>
+        ytSearchItems(response, section, legacy).map((item) => ytToSong(item, downloaded))
+            .filter((track): track is Song => track !== null);
 
-    const toSongs = (res: PromiseSettledResult<any>, section: string, legacy: string): Song[] =>
-        res.status === 'fulfilled' && res.value
-            ? ytSearchItems(res.value, section, legacy)
-                  .map((item: any) => ytToSong(item, downloaded))
-                  .filter((s: Song | null): s is Song => s !== null)
-            : [];
-
-    const songs = [
-        ...toSongs(strippedSongRes, 'song', 'songs'),
-        ...toSongs(songRes, 'song', 'songs'),
-    ];
-    const videos = toSongs(videoRes, 'video', 'videos');
-    return rankYoutubeSearchSongs(query, songs, videos);
+    const lookup = strippedQuery ?? query;
+    let failure: unknown;
+    let primary: Song[] = [];
+    try {
+        primary = toSongs(await yt.search(lookup, { type: 'song' }), 'song', 'songs');
+        const tokens = searchTokens(lookup);
+        // A working song shelf should not wait for the video shelf. Still
+        // look for video-only uploads when the song matches are weak.
+        if (primary.some((song) => {
+            const words = new Set(searchTokens(`${song.title} ${song.artists.map((artist) => artist.name).join(' ')}`));
+            return tokens.every((token) => words.has(token));
+        })) return rankYoutubeSearchSongs(query, primary, []);
+    } catch (error) { failure = error; }
+    try {
+        const videos = toSongs(await yt.search(lookup, { type: 'video' }), 'video', 'videos');
+        if (failure && !videos.length) throw failure;
+        return rankYoutubeSearchSongs(query, primary, videos);
+    } catch (error) {
+        if (primary.length) return rankYoutubeSearchSongs(query, primary, []);
+        throw failure ?? error;
+    }
 }
 
 export async function fetchArtistDetails(

@@ -226,7 +226,8 @@ public class ZetaPlayerPlugin extends Plugin {
         String id = call.getString("id", uri);
         // Only Zeta's built-in station may use a network source through this bridge.
         boolean station = ANOMALY_STATION_ID.equals(id) && "https://anomaly.fm/radio".equals(uri);
-        if (!station && (uri == null || !uri.startsWith("file://"))) {
+        boolean downloading = uri != null && DownloadingAudioSource.find(Uri.parse(uri)) != null;
+        if (!station && !downloading && (uri == null || !uri.startsWith("file://"))) {
             call.reject("Choose a local audio file or a supported live station.");
             return;
         }

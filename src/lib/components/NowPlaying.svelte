@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { onDestroy, untrack } from "svelte";
     import Icon from "$lib/components/Icon.svelte";
     import Cover from "$lib/components/Cover.svelte";
     import Slider from "$lib/components/Slider.svelte";
@@ -62,6 +63,8 @@
     let requestedVideoTrack = $state("");
     let videoEntryTime = $state(0);
     let videoEntryPlaying = $state(true);
+    const searchPick = $derived(ui.videoSearchPick?.trackId === track?.id ? ui.videoSearchPick : null);
+    onDestroy(() => { ui.videoSearchPick = null; });
     const videoRequested = $derived(mode === "video");
 
     // Hide chrome when the mouse is idle (visualizer mode).
@@ -123,6 +126,15 @@
 
     async function loadVideosForTrack(current: Song) {
         requestedVideoTrack = current.id;
+        const pick = searchPick;
+        if (pick) {
+            ++videoRequest;
+            selectedVideo = pick.video;
+            videos = pick.results;
+            videoError = "";
+            videoLoading = false;
+            return;
+        }
         selectedVideo = null;
         videos = [];
         videoError = "";
@@ -139,7 +151,12 @@
             videos = list;
             selectedVideo = bestVideoForTrack(current, list) ?? (list[0] ?? null);
         } catch (error) {
-            if (request === videoRequest) videoError = error instanceof Error ? error.message : String(error);
+            if (request === videoRequest) {
+                if (/^yt:[\w-]{11}$/.test(current.id)) {
+                    videos = [current];
+                    selectedVideo = current;
+                } else videoError = error instanceof Error ? error.message : String(error);
+            }
         } finally {
             if (request === videoRequest) videoLoading = false;
         }
@@ -152,15 +169,18 @@
             videoEntryTime = playerState.currentTime || 0;
             videoEntryPlaying = !playerState.paused;
         }
+        if (m !== "video") ui.videoSearchPick = null;
         prevMode = m;
     });
 
     $effect(() => {
         const current = track;
         if (!videoRequested || !current || requestedVideoTrack === current.id) return;
-        videoEntryTime = playerState.currentTime || 0;
-        videoEntryPlaying = !playerState.paused;
-        void loadVideosForTrack(current);
+        untrack(() => {
+            videoEntryTime = searchPick ? 0 : playerState.currentTime || 0;
+            videoEntryPlaying = !!searchPick || !playerState.paused || playerState.isLoading;
+            void loadVideosForTrack(current);
+        });
     });
 
     function retryVideoSearch() {
@@ -313,6 +333,7 @@
                 loadingVideos={videoLoading}
                 {videoError}
                 {idle}
+                standalone={!!searchPick}
                 entryTime={videoEntryTime}
                 entryPlaying={videoEntryPlaying}
                 onselectvideo={selectVideo}

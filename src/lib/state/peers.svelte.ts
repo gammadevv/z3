@@ -1,3 +1,4 @@
+import { deviceTransfers } from './device-transfer.svelte';
 import { client } from '$lib/ephaptic';
 import { DISCOVERY_PORT, INVITE_LIFETIME, makeNearbyInvite, openNearbyAnswer, readNearbyInvite, sealNearbyAnswer } from '$lib/nearby-pairing';
 import { createPeer, decodeSignal, acceptPeer, sendPeerBytes, type PeerMode } from '$lib/peer-connection';
@@ -424,6 +425,7 @@ class Peers {
         if (link.wayshipPeerId && link.mode === 'remote' && !link.host && this.following) {
             playerState.paused = true;
         }
+        deviceTransfers.disconnect(id);
         this.closeListener(id);
         this.links = this.links.filter((item) => item.id !== id);
         this.pendingIce.delete(id);
@@ -529,6 +531,12 @@ class Peers {
         if (typeof data !== 'string' || data.length > 32_000) return;
         const message = JSON.parse(data);
         if (!message || typeof message.type !== 'string') return;
+        if (message.type === 'device-transfer') {
+            if (link.wayshipPeerId && link.mode === 'sync' && this.links.some(active => active.peer === link.peer)) {
+                await deviceTransfers.receive(link, message);
+            }
+            return;
+        }
         if (message.type === 'sync-start' && !this.incoming && Number.isSafeInteger(message.size) &&
             message.size > 0 && message.size <= MAX_BACKUP_BYTES && /^[a-f0-9]{64}$/.test(message.digest)) {
             this.incoming = { id: link.id, bytes: new Uint8Array(message.size), offset: 0, digest: message.digest, silentSync: true };

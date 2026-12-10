@@ -84,6 +84,11 @@ export class AndroidStorage {
         return data;
     }
 
+    async song(id: string): Promise<StoredSong | undefined> {
+        await this.writing;
+        return structuredClone((await this.load()).songs[id]);
+    }
+
     async snapshot(): Promise<MobileLibrary> {
         await this.writing;
         return structuredClone(await this.load());

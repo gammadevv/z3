@@ -9,9 +9,9 @@
     import Icon from "$lib/components/Icon.svelte";
     import { wayship } from "$lib/state/wayship.svelte";
     import { peers } from "$lib/state/peers.svelte";
-    import { onMount } from "svelte";
+    import { onMount, type Snippet } from "svelte";
 
-    let { hidden = false }: { hidden?: boolean } = $props();
+    let { hidden = false, toolbar }: { hidden?: boolean; toolbar?: Snippet } = $props();
 
     // Only Linux draws its own window buttons; macOS and Windows use the native ones.
     const linux = typeof document !== "undefined" && document.documentElement.dataset.os === "linux";
@@ -69,13 +69,16 @@
     }
 </script>
 
-<header class="titlebar" class:hidden>
+<header class="titlebar" class:hidden inert={hidden}>
     {#if !hidden}<div class="drag-region" aria-hidden="true"></div>{/if}
     <div class="brand">
         <span class="mark">ζ</span>
         <span class="name">Zeta</span>
     </div>
-    <a class="wayship-indicator {wayshipState}" href="/music/settings" title={`Wayship: ${wayshipStatus}`} aria-label={`Wayship: ${wayshipStatus}`}>
+    {#if toolbar}
+        <div class="toolbar">{@render toolbar()}</div>
+    {/if}
+    <a class="wayship-indicator {wayshipState}" href="/music/account" title={`Wayship: ${wayshipStatus}`} aria-label={`Wayship: ${wayshipStatus}`}>
         <Icon name="smartphone" />
         <span class="wayship-label">{wayshipStatus}</span>
     </a>
@@ -119,9 +122,11 @@
         z-index: 1200;
         display: flex;
         align-items: center;
-        height: var(--titlebar-h);
+        height: var(--workspace-bar-h);
         padding: 0 calc(16px + var(--wc-right)) 0 calc(16px + var(--wc-left));
-        background: linear-gradient(180deg, rgb(255 255 255 / 0.035), transparent);
+        gap: 10px;
+        background: rgb(17 16 21 / .96);
+        box-shadow: 0 1px rgb(255 255 255 / .06);
         transition: opacity 0.35s var(--ease-out), translate 0.35s var(--ease-out);
     }
     .titlebar.hidden {
@@ -143,6 +148,15 @@
         align-items: center;
         gap: 8px;
         min-width: 0;
+        flex: none;
+    }
+    .toolbar {
+        display: flex;
+        align-items: center;
+        width: min(58vw, 558px);
+        min-width: 0;
+        margin-inline: auto;
+        position: relative;
     }
     .mark {
         display: grid;
@@ -150,15 +164,14 @@
         width: 19px;
         height: 19px;
         border-radius: 50%;
-        background: conic-gradient(from 200deg, var(--accent), var(--art-2), var(--accent));
-        color: #0b0913;
+        background: var(--accent-soft);
+        color: var(--accent);
         font-family: "Times New Roman", Georgia, serif;
         font-style: italic;
         font-size: 13px;
         font-weight: 700;
         line-height: 1;
         padding-bottom: 2px;
-        box-shadow: 0 0 14px -4px var(--accent-glow);
     }
     .name {
         font-family: var(--font-display);
@@ -180,6 +193,7 @@
         box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.06);
         color: var(--text-2);
         text-decoration: none;
+        flex: none;
         -webkit-app-region: no-drag;
         transition: background 0.2s var(--ease-out), color 0.2s var(--ease-out);
     }
@@ -189,6 +203,7 @@
     .wayship-indicator.connecting { color: #fbbf24; }
     .wayship-indicator.online { color: #60a5fa; }
     .wayship-indicator.offline { color: var(--text-3); }
+    .toolbar + .wayship-indicator { margin-left: 0; }
     .wayship-label {
         font-size: 10.5px;
         font-weight: 650;
@@ -225,7 +240,7 @@
         right: 0;
         z-index: 1950;
         display: flex;
-        height: var(--titlebar-h);
+        height: var(--workspace-bar-h);
         -webkit-app-region: no-drag;
     }
     .wc-btn {

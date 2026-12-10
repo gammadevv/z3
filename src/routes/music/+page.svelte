@@ -1,3 +1,9 @@
+<script module lang="ts">
+    import type { Artist, CollectionSummary, Song } from "$lib/schema";
+    let chartsCache: { at: number; lists: CollectionSummary[] } | undefined;
+    let homeCache: { at: number; key: string; songs: Song[]; similar: Artist[]; discover: Artist[] } | undefined;
+</script>
+
 <script lang="ts">
     import { goto } from "$app/navigation";
     import Icon from "$lib/components/Icon.svelte";
@@ -8,25 +14,27 @@
     import ArtistLinks from "$lib/components/ArtistLinks.svelte";
     import { client } from "$lib/ephaptic";
     import { anniversaryWindow } from "$lib/listening-history";
-    import { onMount } from "svelte";
+    import { onMount, untrack } from "svelte";
+    import { browser } from "$app/environment";
     import { libraryState, FAVOURITES_ID } from "$lib/state/library.svelte";
     import { playerState, playPlaylist, playTrack, togglePlay } from "$lib/state/player.svelte";
     import { statsState } from "$lib/state/stats.svelte";
     import { lyricsState } from "$lib/state/lyrics.svelte";
     import { ui } from "$lib/state/ui.svelte";
     import { collectionMenu, openPlaylist, openCollection, playCollection, radioFrom, trackMenu } from "$lib/actions";
-    import { filterPlaylistRecommendations, filterRecommendationsByArtist, rankRecommendationLists } from "$lib/playlist-recommendations";
+    import { filterPlaylistRecommendations, filterRecommendationsByArtist, offlineRadioTracks, rankRecommendationLists } from "$lib/playlist-recommendations";
     import { splitArtistCredits } from "$lib/music-metadata";
     import { formatLongDuration, slimSong } from "$lib/utils";
     import { tilt } from "$lib/tilt";
-    import type { Artist, CollectionSummary, Playlist, Song } from "$lib/schema";
+    import type { Playlist } from "$lib/schema";
 
     $effect(() => {
         statsState.load();
     });
 
-    $effect(() => {
-        void loadWorldwidePlaylists();
+    onMount(() => {
+        const timer = setTimeout(() => void loadWorldwidePlaylists(), 550);
+        return () => { clearTimeout(timer); recommendationRequest++; };
     });
 
     const hour = new Date().getHours();
@@ -102,6 +110,31 @@
             .toSorted((a, b) => lastFavouritePlays![a.id] - lastFavouritePlays![b.id]).slice(0, 12);
     });
 
+    type MixSource = "recent" | "favourites" | "downloads";
+    function initialMixSource(): MixSource {
+        const saved = browser && localStorage.getItem("zeta:home-mix");
+        if (saved === "downloads" || (browser && !navigator.onLine)) return "downloads";
+        return saved === "favourites" ? "favourites" : "recent";
+    }
+    let mixSource = $state<MixSource>(initialMixSource());
+    const hasDownloads = $derived([...libraryState.tracks.values()].some((song) => song.isDownloaded));
+    const hasFavourites = $derived(!!libraryState.favourites?.tracks.length);
+
+    function changeMix(source: MixSource) {
+        if (source === mixSource) return;
+        mixSource = source;
+        localStorage.setItem("zeta:home-mix", source);
+        recommendations = [];
+        similarArtists = [];
+        discoveryArtists = [];
+        void loadRecommendations();
+    }
+
+    function playMix() {
+        if (!recommendations.length) return;
+        playPlaylist({ id: "home:mix", name: "Recommended for you", createdAt: Date.now(), isProtected: true, tracks: [...recommendations] }, 0, false);
+    }
+
     let recommendations = $state<Song[]>([]);
     let similarArtists = $state<Artist[]>([]);
     let discoveryArtists = $state<Artist[]>([]);
@@ -118,10 +151,14 @@
     async function loadWorldwidePlaylists() {
         if (chartsStarted) return;
         chartsStarted = true;
-        const queries = ["Top 100 Global", "Global Top Songs", "Viral 50 Global", "Worldwide Hits"];
-        const results = await Promise.allSettled(queries.map((query) => client.musicSearchPlaylists(query, "yt")));
-        const playlists = results.flatMap((result) => result.status === "fulfilled" ? result.value : []);
-        worldwidePlaylists = [...new Map(playlists.map((playlist) => [playlist.id, playlist])).values()].slice(0, 12);
+        if (chartsCache && Date.now() - chartsCache.at < 15 * 60_000) {
+            worldwidePlaylists = chartsCache.lists;
+        } else {
+            let lists = await client.musicSearchPlaylists("Top 100 Global", "yt").catch(() => []);
+            if (!lists.length) lists = await client.musicSearchPlaylists("Viral 50 Global", "yt").catch(() => []);
+            worldwidePlaylists = [...new Map(lists.map((list) => [list.id, list])).values()].slice(0, 12);
+            if (worldwidePlaylists.length) chartsCache = { at: Date.now(), lists: [...worldwidePlaylists] };
+        }
         chartsLoading = false;
     }
 
@@ -152,84 +189,106 @@
         return seeds;
     }
 
-    async function loadRecommendations() {
+    async function loadRecommendations(refresh = false) {
         const request = ++recommendationRequest;
-        recommendationsLoading = true;
         recommendationsUnavailable = false;
-        recommendations = [];
-        similarArtists = [];
-        discoveryArtists = [];
-        // Seed discovery from a broad window of Zeta plays and saved songs.
-        const extendedSummary = await client.statsSummary(2000).catch(() => null);
-        if (request !== recommendationRequest) return;
 
-        const history = (extendedSummary?.history ?? statsState.summary?.history ?? []).map(toSong);
-        const frequent = (extendedSummary?.topSongs ?? statsState.summary?.topSongs ?? []).map(toSong);
+        const history = (statsState.summary?.history ?? []).map(toSong);
+        const frequent = (statsState.summary?.topSongs ?? []).map(toSong);
         const saved = [...libraryState.tracks.values()];
-        const tasteProfile = [...frequent, ...history, ...saved];
-        const heardSongs = [...tasteProfile, ...(playerState.currentTrack ? [playerState.currentTrack] : [])];
-        const seeds = selectTasteSeeds(tasteProfile, 12);
-        recommendationSource = history.length || frequent.length ? "your listening history" : "your library";
-        if (!seeds.length) {
-            recommendations = [];
+        const favourites = libraryState.favourites?.tracks ?? [];
+        const fromFavourites = mixSource === "favourites" && favourites.length > 0;
+        const recent = [...history.slice(0, 12), ...frequent.slice(0, 4)];
+        const taste = fromFavourites ? favourites : recent.length ? recent : saved;
+        const heard = [...history, ...frequent, ...saved, ...(playerState.currentTrack ? [playerState.currentTrack] : [])];
+        const seeds = selectTasteSeeds(taste, 3);
+        if (mixSource === "downloads") {
+            recommendationSource = "your downloads";
+            recommendationsLoading = true;
+            try {
+                const files = await client.musicOfflineTracks();
+                if (request !== recommendationRequest) return;
+                const lists = (seeds.length ? seeds : [undefined]).map((seed) => offlineRadioTracks(seed, files, libraryState.playlists));
+                const ranked = rankRecommendationLists(lists);
+                const recentIds = new Set(history.slice(0, 12).map((song) => song.id));
+                recommendations = [...ranked.filter((song) => !recentIds.has(song.id)), ...ranked.filter((song) => recentIds.has(song.id))].slice(0, 20);
+            } catch {
+                if (request === recommendationRequest) recommendationsUnavailable = true;
+            } finally {
+                if (request === recommendationRequest) recommendationsLoading = false;
+            }
+            return;
+        }
+        if (!seeds.length) { recommendationsLoading = false; return; }
+        recommendationSource = seeds.map((song) => song.artists[0]?.name || song.title).join(", ");
+
+        const key = [mixSource, ...seeds.map(({ id }) => id)].join('|');
+        if (!refresh && homeCache?.key === key && Date.now() - homeCache.at < 15 * 60_000) {
             recommendationsLoading = false;
-            recommendationSource = "";
+            recommendations = homeCache.songs;
+            similarArtists = homeCache.similar;
+            discoveryArtists = homeCache.discover;
+            if (!similarArtists.length && discoveryArtists.length) artistTab = "discover";
             return;
         }
 
-        const listenedArtists = new Set(heardSongs.flatMap((song) => song.artists.map((artist) => artist.name.toLowerCase())));
-        const artistSeeds = seeds
-            .map((song) => song.artists[0]?.name)
-            .filter((name): name is string => !!name);
-        const similarResults = await Promise.allSettled(artistSeeds.map((name) => client.musicArtist(name)));
-        const localSimilarNames = similarResults.flatMap((result) =>
-            result.status === "fulfilled" ? result.value.similarArtists.map((artist) => artist.name) : [],
-        );
-        const similarArtistNames = [...new Set(localSimilarNames)]
-            .filter((name) => !listenedArtists.has(name.toLowerCase()));
+        recommendationsLoading = true;
+        const artistKey = (name: string) => name.trim().toLowerCase();
+        const listened = new Set(heard.flatMap((song) => song.artists.map((artist) => artistKey(artist.name))));
+        const omit = [...new Set(heard.map(({ id }) => id))].slice(0, 200);
+        const radioLists: Song[][] = seeds.map(() => []);
+        let related: Artist[] = [];
+        let discovered: Artist[] = [];
 
-        const artistResults = await Promise.allSettled(similarArtistNames.slice(0, 8).map((name) => client.musicArtist(name)));
-        if (request !== recommendationRequest) return;
-        const artistDetails = artistResults.flatMap((result) => result.status === "fulfilled" ? [result.value] : []);
-        similarArtists = artistDetails
-            .filter((artist) => !listenedArtists.has(artist.name.toLowerCase()))
-            .filter((artist, i, all) => all.findIndex((other) => other.name.toLowerCase() === artist.name.toLowerCase()) === i)
-            .slice(0, 8);
-
-        const knownIds = [...new Set(heardSongs.map((song) => song.id))];
-        const radioResults = await Promise.allSettled(
-            seeds.map((seed) => client.musicRadio(slimSong($state.snapshot(seed) as Song), knownIds)),
-        );
-        if (request === recommendationRequest) {
-            const radioSongs = rankRecommendationLists(radioResults.flatMap((result) =>
-                result.status === "fulfilled" ? [result.value.slice(0, 20)] : [],
-            ));
-            const relatedNames = new Set(similarArtists.map((artist) => artist.name.toLowerCase()));
-            const discoveryNames = [...new Set(radioSongs.flatMap((song) =>
-                splitArtistCredits(song.artists).map((credit) => credit.name),
-            ))].filter((name) => name && !listenedArtists.has(name.toLowerCase()) && !relatedNames.has(name.toLowerCase()));
-            const discoveryResults = await Promise.allSettled(discoveryNames.slice(0, 8).map((name) => client.musicArtist(name)));
-            if (request !== recommendationRequest) return;
-            discoveryArtists = discoveryResults.flatMap((result) => result.status === "fulfilled" ? [result.value] : [])
-                .filter((artist) => !listenedArtists.has(artist.name.toLowerCase()) && !relatedNames.has(artist.name.toLowerCase()))
-                .filter((artist, i, all) => all.findIndex((other) => other.name.toLowerCase() === artist.name.toLowerCase()) === i)
-                .slice(0, 8);
-            if (!similarArtists.length && discoveryArtists.length) artistTab = "discover";
-            const artistSongs = [...similarArtists, ...discoveryArtists]
-                .flatMap((artist) => artistDetails.find((detail) => detail.name === artist.name)?.topSongs
-                    ?? discoveryResults.flatMap((result) => result.status === "fulfilled" && result.value.name === artist.name ? result.value.topSongs : []));
-            const unseen = filterPlaylistRecommendations([...radioSongs, ...artistSongs], heardSongs, 100);
-            recommendations = filterRecommendationsByArtist(unseen, 20);
-            recommendationsLoading = false;
-            recommendationsUnavailable = [...artistResults, ...radioResults, ...discoveryResults]
-                .some((result) => result.status === "rejected");
+        function distinct(artists: Artist[], excluded: Set<string>) {
+            const unique = new Set(excluded);
+            return artists.filter(({ name }) => {
+                const key = artistKey(name);
+                if (!key || unique.has(key)) return false;
+                unique.add(key);
+                return true;
+            }).slice(0, 8);
         }
+
+        function publish() {
+            if (request !== recommendationRequest) return;
+            const radio = rankRecommendationLists(radioLists);
+            const songs = filterRecommendationsByArtist(filterPlaylistRecommendations(radio, heard, 100), 20);
+            if (songs.length) recommendations = songs;
+            similarArtists = related;
+            const excluded = new Set([...listened, ...related.map(({ name }) => artistKey(name))]);
+            const credits = radio.flatMap((song) => splitArtistCredits(song.artists).map(({ name }) =>
+                song.artists.find((artist) => artistKey(artist.name) === artistKey(name)) ?? { name, thumbnails: [] }));
+            discovered = distinct(credits, excluded);
+            discoveryArtists = discovered;
+            if (!related.length && discovered.length) artistTab = "discover";
+            else if (!discovered.length && related.length) artistTab = "similar";
+        }
+
+        // Radio cards render as soon as any seed returns. Artist chips already
+        // include names and thumbnails, so don't fetch a profile for each one.
+        const radios = seeds.map(async (seed, index) => {
+            const tracks = await client.musicRadio(slimSong($state.snapshot(seed) as Song), omit);
+            radioLists[index] = tracks.slice(0, 20);
+            publish();
+        });
+        const name = seeds[0].artists[0]?.name;
+        const artists = name ? client.musicArtist(name).then((details) => {
+            related = distinct(details.similarArtists, listened);
+            publish();
+        }) : Promise.resolve();
+        const settled = await Promise.allSettled([...radios, artists]);
+        if (request !== recommendationRequest) return;
+        recommendationsLoading = false;
+        recommendationsUnavailable = settled.some((result) => result.status === "rejected");
+        const songs = filterRecommendationsByArtist(filterPlaylistRecommendations(rankRecommendationLists(radioLists), heard, 100), 20);
+        if (songs.length || related.length || discovered.length) homeCache = { at: Date.now(), key, songs, similar: related, discover: discovered };
     }
 
     $effect(() => {
         if (!statsState.loading && !libraryState.loading && !recommendationStarted) {
             recommendationStarted = true;
-            void loadRecommendations();
+            untrack(() => void loadRecommendations());
         }
     });
 
@@ -325,10 +384,22 @@
                     <h2 class="section-title">Recommended for you</h2>
                     <span class="section-sub">Inspired by {recommendationSource}</span>
                 </div>
-                <button class="icon-btn discovery-refresh" aria-label="Refresh recommendations" title="Refresh recommendations"
-                    disabled={recommendationsLoading} onclick={() => loadRecommendations()}>
-                    <Icon name="refresh-cw" />
-                </button>
+                <div class="mix-actions">
+                    {#if hasFavourites || hasDownloads || mixSource !== "recent"}
+                        <button class="btn mix-source" aria-label="Choose recommendation source" onclick={(event) => ui.openMenuAt(event.currentTarget, [
+                            { label: "Recent listening", checked: mixSource === "recent", action: () => changeMix("recent") },
+                            { label: "Favourites", disabled: !hasFavourites, checked: mixSource === "favourites", action: () => changeMix("favourites") },
+                            { label: "Downloads", disabled: !hasDownloads, checked: mixSource === "downloads", action: () => changeMix("downloads") },
+                        ])}>{mixSource === "downloads" ? "Downloads" : mixSource === "favourites" ? "Favourites" : "Recent listening"} <Icon name="chevron-down" /></button>
+                    {/if}
+                    {#if recommendations.length}
+                        <button class="btn" onclick={playMix}><Icon name="play" /> Play mix</button>
+                    {/if}
+                    <button class="icon-btn discovery-refresh" aria-label="Refresh recommendations" title="Refresh recommendations"
+                        disabled={recommendationsLoading} onclick={() => loadRecommendations(true)}>
+                        <Icon name="refresh-cw" />
+                    </button>
+                </div>
             </div>
             {#if recommendationsLoading && !recommendations.length}
                 <div class="shelf">
@@ -671,8 +742,11 @@
         pointer-events: none;
     }
 
+    .mix-actions { display:flex; align-items:center; flex-wrap:wrap; gap:5px; }
+    .mix-actions .btn { min-height:29px; padding:4px 10px; font-size:12px; }
+    .mix-actions :global(svg) { width:14px; height:14px; }
     .discovery-head {
-        align-items: center;
+        flex-wrap:wrap;        align-items: center;
     }
     .discovery-copy {
         display: flex;

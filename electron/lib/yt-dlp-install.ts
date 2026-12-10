@@ -83,7 +83,7 @@ async function installLatest(directory: string, assetName: string): Promise<void
 }
 
 /** Keep one updater in flight. Continue serving from a verified install while it checks for updates. */
-export async function managedYtDlp(): Promise<string | undefined> {
+export async function managedYtDlp(waitForInstall = true): Promise<string | undefined> {
     const profile = process.env.ZETA_CONFIG_DIR;
     const asset = assets[`${process.platform}-${process.arch}`];
     if (!profile || !asset) return undefined;
@@ -96,6 +96,6 @@ export async function managedYtDlp(): Promise<string | undefined> {
             })
             .finally(() => { refresh = undefined; });
     }
-    if (!installed) await refresh;
+    if (!installed && waitForInstall) await refresh;
     return installed;
 }

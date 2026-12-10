@@ -8,11 +8,12 @@ import { androidStorage as storage, MUSIC_PATH, rememberSong, requirePlaylist, t
 import * as providers from './providers';
 import { androidScrobbling } from './scrobbling';
 import { isPublicTrackId } from '../track-links';
-import { getStreamingQuality, type AudioQuality } from '../audio-quality';
+import { getStreamingQuality, isAudioQuality, type AudioQuality } from '../audio-quality';
 
 type LocatedSong = StoredSong & { directory: Directory };
 const rangedDownload = registerPlugin<{
-    download(options: { url: string; path: string; size: number }): Promise<void>;
+    download(options: { url: string; path: string; size: number; ticket?: string; userAgent?: string }): Promise<void>;
+    addListener(event: 'playable', callback: (data: { ticket: string }) => void): Promise<PluginListenerHandle>;
 }>('ZetaMediaDownload');
 const nearby = registerPlugin<{
     listen(): Promise<NearbyEndpoint>;
@@ -22,6 +23,27 @@ const nearby = registerPlugin<{
 }>('ZetaNearby');
 const downloads = new Map<string, Promise<LocatedSong>>();
 const temporary = new Map<string, LocatedSong>();
+// A completed cache file survives process death until Android or the user clears
+// it. Partial downloads never qualify. Include quality in new cache filenames.
+const cachedFormats = [
+    ['m4a', 'audio/mp4'], ['webm', 'audio/webm'], ['mp4', 'video/mp4'],
+] as const;
+
+async function cachedAudio(id: string, quality: AudioQuality) {
+    const base = `${MUSIC_PATH}/audio/${encodeURIComponent(id)}.${quality}.`;
+    const previous = temporary.get(id);
+    const candidates = cachedFormats.map(([ext, mimetype]) => ({ file: base + ext, mimetype }));
+    if (previous?.file?.startsWith(base)) candidates.sort((a, b) => Number(b.file === previous.file) - Number(a.file === previous.file));
+    for (const candidate of candidates) {
+        try {
+            const info = await Filesystem.stat({ directory: Directory.Cache, path: candidate.file });
+            if (info.type === 'file' && info.size > 0) return candidate;
+        } catch (error) {
+            if ((error as { code?: string }).code !== 'OS-PLUG-FILE-0008') throw error;
+        }
+    }
+}
+
 const files = registerPlugin<{ importAudio(): Promise<{ songs: StoredSong[] }> }>('ZetaFiles');
 const onlineBridge = registerPlugin<{
     addListener(eventName: 'onlineSearch', listenerFunc: (request: { requestId: string; query: string }) => void): Promise<PluginListenerHandle>;
@@ -110,13 +132,13 @@ async function library(): Promise<Library> {
     };
 }
 
-async function download(id: string, track?: Song, save = true, quality: AudioQuality = 'best'): Promise<LocatedSong> {
-    const requestKey = `${save ? 'saved' : 'cache'}:${id}`;
+async function download(id: string, track?: Song, save = true, quality: AudioQuality = 'best', onPlayable?: (uri: string, mimetype: string) => void): Promise<LocatedSong> {
+    if (!isAudioQuality(quality)) throw new Error('Invalid audio quality.');
+    const requestKey = save ? `saved:${id}` : `cache:${quality}:${id}`;
     const existing = downloads.get(requestKey);
     if (existing) return existing;
     const pending = (async () => {
-        const data = await storage.snapshot();
-        const stored = data.songs[id];
+        const stored = await storage.song(id);
         if (stored?.file) {
             try {
                 await Filesystem.stat({ directory: Directory.Data, path: stored.file });
@@ -125,18 +147,16 @@ async function download(id: string, track?: Song, save = true, quality: AudioQua
                 if ((error as { code?: string }).code !== 'OS-PLUG-FILE-0008') throw error;
             }
         }
-        const cached = temporary.get(id);
-        if (!save && cached?.file) {
-            try {
-                await Filesystem.stat({ directory: cached.directory, path: cached.file });
-                return cached;
-            } catch (error) {
-                if ((error as { code?: string }).code !== 'OS-PLUG-FILE-0008') throw error;
-                temporary.delete(id);
-            }
-        }
         const song = track ?? stored?.song ?? songCache.get(id);
         if (!song) throw new Error('Search for this song again before downloading it.');
+        if (!save) {
+            const cached = await cachedAudio(id, quality);
+            if (cached) {
+                const result = { ...cached, song, directory: Directory.Cache };
+                temporary.set(id, result);
+                return result;
+            }
+        }
         const directory = save ? Directory.Data : Directory.Cache;
         if (!save) await Filesystem.mkdir({ directory, path: `${MUSIC_PATH}/audio`, recursive: true }).catch((error) => {
             if (error.code !== 'OS-PLUG-FILE-0010') throw error;
@@ -144,12 +164,20 @@ async function download(id: string, track?: Song, save = true, quality: AudioQua
         let lastError: unknown;
         for await (const audio of providers.resolveAudioCandidates(id, quality)) {
             const extension = audio.mimetype.includes('webm') ? 'webm' : audio.mimetype.startsWith('video/') ? 'mp4' : 'm4a';
-            const path = `${MUSIC_PATH}/audio/${encodeURIComponent(id)}.${extension}`;
-            const temp = `${path}.${crypto.randomUUID()}.part`;
+            const path = `${MUSIC_PATH}/audio/${encodeURIComponent(id)}${save ? '' : '.' + quality}.${extension}`;
+            const ticket = crypto.randomUUID();
+            const temp = `${path}.${ticket}.part`;
+            let listener: PluginListenerHandle | undefined;
             try {
                 const destination = await Filesystem.getUri({ directory, path: temp });
-                if (id.startsWith('yt:') && audio.contentLength) {
-                    await rangedDownload.download({ url: audio.url, path: destination.uri, size: audio.contentLength });
+                const media = new URL(audio.url);
+                if (id.startsWith('yt:') && (audio.contentLength || (onPlayable && media.protocol === 'https:' && media.hostname.endsWith('.googlevideo.com') && media.pathname === '/videoplayback'))) {
+                    if (onPlayable) {
+                        listener = await rangedDownload.addListener('playable', (event) => {
+                            if (event.ticket === ticket) onPlayable(`zeta-buffer://audio/${ticket}`, audio.mimetype);
+                        });
+                    }
+                    await rangedDownload.download({ url: audio.url, path: destination.uri, size: audio.contentLength ?? 0, ticket: onPlayable ? ticket : undefined, userAgent: navigator.userAgent });
                 } else {
                     await FileTransfer.downloadFile({
                         url: audio.url, path: destination.uri,
@@ -163,6 +191,8 @@ async function download(id: string, track?: Song, save = true, quality: AudioQua
                 lastError = error;
                 await Filesystem.deleteFile({ directory, path: temp }).catch(() => {});
                 continue;
+            } finally {
+                await listener?.remove();
             }
             const result = { song: { ...song, isDownloaded: save }, file: path, mimetype: audio.mimetype, directory };
             if (save) await storage.edit((state) => rememberSong(state, result));
@@ -287,14 +317,35 @@ export const androidClient: Routes = {
         return (await storage.snapshot()).songs[id]?.song ?? songCache.get(id) ?? providers.track(id);
     },
     musicLyrics: providers.lyrics,
-    async musicStream(id, _encrypted, persist = true, track, quality: AudioQuality = 'best'): Promise<Stream> {
-        const state = await storage.snapshot();
-        const save = !!state.songs[id]?.file || (persist && !!state.songs[id]);
-        // Search-only/preloaded tracks use disposable cache storage, while
-        // library tracks are kept offline just as they are on desktop.
-        const stored = await download(id, track, save, quality);
-        const uri = await Filesystem.getUri({ directory: stored.directory, path: stored.file! });
-        return { data: new Uint8Array(), url: Capacitor.convertFileSrc(uri.uri), nativeUri: uri.uri, mimetype: stored.mimetype!, savedToDisk: stored.directory === Directory.Data };
+    async musicPreparePlayback(id, quality) {
+        if (!/^yt:[\w-]{11}$/.test(id) || !isAudioQuality(quality) || (await storage.song(id))?.file || await cachedAudio(id, quality)) return;
+        await providers.prepareAudio(id);
+    },
+    async musicStream(id, _encrypted, persist = true, track, quality: AudioQuality = 'best', progressive = false): Promise<Stream> {
+        const indexed = await storage.song(id);
+        const save = !!indexed?.file || (persist && !!indexed);
+        let earlyUri: string | undefined;
+        let onPlayable: ((uri: string, mimetype: string) => void) | undefined;
+        const opening = progressive && !indexed?.file && id.startsWith('yt:') ? new Promise<Stream>((resolve) => {
+            onPlayable = (uri, mimetype) => {
+                if (earlyUri) return;
+                earlyUri = uri;
+                resolve({ data: new Uint8Array(), nativeUri: uri, url: uri, mimetype });
+            };
+        }) : null;
+
+        const completed = download(id, track, save, quality, onPlayable).then(async (stored) => {
+            const { uri } = await Filesystem.getUri({ directory: stored.directory, path: stored.file! });
+            const stream = { data: new Uint8Array(), url: Capacitor.convertFileSrc(uri), nativeUri: uri, mimetype: stored.mimetype!, savedToDisk: stored.directory === Directory.Data };
+            if (earlyUri) {
+                const { cache } = await import('../state/player.svelte');
+                const record = cache.get(id);
+                if (record?.stream.nativeUri === earlyUri) record.stream = stream;
+                if (stream.savedToDisk) (await import('../state/library.svelte')).libraryState.markDownloaded(id, stored.song);
+            }
+            return stream;
+        });
+        return opening ? Promise.race([opening, completed]) : completed;
     },
     async musicDownloadSong(track, id, quality: AudioQuality = 'best') {
         if (!track && !id) throw new Error('Choose a song to download.');

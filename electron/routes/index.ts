@@ -11,6 +11,7 @@ import { callBackend } from '../lib/backend';
 import { updateRoutes } from '../lib/updates';
 import { nearbyRoutes } from '../lib/nearby';
 import { wayshipRoutes } from '../lib/wayship';
+import { registerAudioStream, registerLocalAudio } from '../lib/media-protocol';
 
 import { Client, type SetActivity, type SetActivityResponse } from '@xhayper/discord-rpc';
 
@@ -37,6 +38,7 @@ const MUSIC_ROUTES = [
     'musicArtistSongs',
     'musicCollection',
     'musicStream',
+    'musicPreparePlayback',
     'musicStorage',
     'musicOfflineTracks',
     'musicRemoveDownload',
@@ -449,6 +451,16 @@ export const routes = {
         return await rpc.user.setActivity(activity);
     },
     ...music,
+    async musicStream(...args: Parameters<Music['musicStream']>) {
+        const stream = await music.musicStream(...args);
+        if (stream.localAudioPath) {
+            return { data: stream.data, mimetype: stream.mimetype, savedToDisk: true, url: registerLocalAudio(stream.localAudioPath, stream.mimetype) };
+        }
+        if (!stream.url) return stream;
+        const url = registerAudioStream(stream.url, stream.mimetype, stream.mediaLength, stream.opening);
+        if (!url) return music.musicStream(args[0], args[1], args[2], args[3], args[4], false);
+        return { data: stream.data, mimetype: stream.mimetype, url };
+    },
     ...dialogs,
     ...mpris,
 };

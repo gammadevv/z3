@@ -63,6 +63,7 @@
     /* Window chrome. The OS title bar is hidden; the app draws its own bar
        (TitleBar.svelte) and window controls are native overlays. */
     --titlebar-h: 36px;
+    --workspace-bar-h: var(--titlebar-h);
     /* Space taken by the native window buttons: traffic lights on the left on
        macOS, minimise/maximise/close on the right elsewhere. On Windows and
        Linux the Window Controls Overlay reports its own width; the minimum

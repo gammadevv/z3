@@ -6,6 +6,8 @@ import { DISCORD_PEER_PREFIX, DISCORD_PROTOCOL, DiscordRequests } from '$lib/way
 import { canAutoSyncWayshipPeer, nextWayshipRetry, WayshipHttpError, WayshipSignalInbox, type WayshipLinkMode } from '$lib/wayship-recovery';
 import { runDiscordCommand } from './discord-remote.svelte';
 import { discordVoice } from './discord-voice.svelte';
+import { deviceTransfers } from './device-transfer.svelte';
+import type { TransferKind } from '$lib/playback-transfer';
 import { peers } from './peers.svelte';
 import { toasts } from './toast.svelte';
 
@@ -39,6 +41,8 @@ interface StoredWayship {
     connId: number | null;
     peerId: string;
     deviceName: string;
+    deviceAlias?: string;
+    pinnedPeer?: string;
 }
 
 interface WayshipSession {
@@ -80,6 +84,27 @@ class WayshipState {
     connId = $state<number | null>(this.saved.connId ?? null);
     peerId = $state(this.saved.peerId && /^[A-Za-z0-9._:-]{4,64}$/.test(this.saved.peerId) ? this.saved.peerId : randomPeerId());
     deviceName = $state(this.saved.deviceName || (isAndroid ? 'Android' : 'Desktop'));
+
+    private deviceAlias = this.saved.deviceAlias || '';
+    pinnedPeer = $state(this.saved.pinnedPeer || '');
+    orderedPeers = $derived.by(() => this.onlinePeers.toSorted((a, b) =>
+        Number(b.peer_id === this.pinnedPeer) - Number(a.peer_id === this.pinnedPeer)
+        || a.device_name.localeCompare(b.device_name)));
+
+    togglePin(peerId: string) {
+        this.pinnedPeer = this.pinnedPeer === peerId ? '' : peerId;
+        this.persist();
+    }
+
+    async renameDevice(input: string) {
+        const name = input.trim().slice(0, 60);
+        if (!name) return;
+        this.deviceAlias = this.deviceName = name;
+        this.persist();
+        const session = this.session;
+        if (session?.announcing) await session.announcing.catch(() => {});
+        if (session && session === this.session) await this.announce(session);
+    }
 
     connecting = $state(false);
     reconnecting = $state(false);
@@ -134,6 +159,8 @@ class WayshipState {
             connId: this.connId,
             peerId: this.peerId,
             deviceName: this.deviceName,
+            deviceAlias: this.deviceAlias,
+            pinnedPeer: this.pinnedPeer,
         };
         localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
     }
@@ -339,7 +366,7 @@ class WayshipState {
         this.displayName = me.display_name || me.handle;
         this.avatarUrl = me.avatar_url || '';
         this.connId = me.conn_id;
-        if (me.device_name) this.deviceName = me.device_name;
+        this.deviceName = this.deviceAlias || me.device_name || this.deviceName;
         session.authenticated = true;
         setAndroidBackground(true);
         this.persist();
@@ -357,7 +384,7 @@ class WayshipState {
             body: JSON.stringify({
                 peer_id: this.peerId,
                 device_name: this.deviceName,
-                meta: { platform: isAndroid ? 'android' : 'desktop', backupPreview: true, librarySync: true },
+                meta: { platform: isAndroid ? 'android' : 'desktop', backupPreview: true, librarySync: true, playbackTransfer: 1 },
             }),
         });
         session.controller.signal.throwIfAborted();
@@ -505,6 +532,25 @@ class WayshipState {
         );
     }
 
+    async sendPlaybackTransfer(peerId: string, kind: TransferKind) {
+        const peer = this.onlinePeers.find(p => p.peer_id === peerId);
+        if (peer?.meta?.playbackTransfer !== 1) throw new Error('Update Zeta on both devices to send playback or a queue.');
+        // Use the account's direct sync link. Opening a remote-control session
+        // here would pause the receiver before they accepted the transfer.
+        const session = this.session;
+        if (!session) throw new Error('Wayship is disconnected.');
+        let link = peers.links.find(l => l.wayshipPeerId === peerId);
+        if (!link) await this.connectPeer(peerId, 'sync');
+        for (let attempt = 0; attempt < 100; attempt++) {
+            session.controller.signal.throwIfAborted();
+            link = peers.links.find(l => l.wayshipPeerId === peerId);
+            if (!link || link.mode !== 'sync') throw new Error('Use a library sync connection to transfer playback.');
+            if (link.connected && link.channel?.readyState === 'open') return deviceTransfers.offer(link, kind);
+            await new Promise(resolve => setTimeout(resolve, 150));
+        }
+        throw new Error('Could not connect to the receiving device.');
+    }
+
     async sendBackup(remotePeerId: string, includeAudio: boolean) {
         const device = this.onlinePeers.find((peer) => peer.peer_id === remotePeerId);
         if (!device) throw new Error('Open Zeta on the receiving device and connect it to Wayship.');
@@ -547,6 +593,7 @@ class WayshipState {
             if (link.wayshipPeerId) peers.disconnect(link.id);
         }
         this.token = '';
+        this.pinnedPeer = '';
         this.reconnecting = false;
         this.authorizationRejected = false;
         this.accountId = '';
