@@ -220,6 +220,7 @@ public class ZetaPlayerPlugin extends Plugin {
         });
     }
 
+    @androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
     @PluginMethod
     public void setSource(PluginCall call) {
         String uri = call.getString("uri");

@@ -1,5 +1,6 @@
 {
 	"name": "z3",
+	"homepage": "https://gamma.c00l.site/zeta/",
 	"version": "0.6.12",
 	"type": "module",
 	"main": "dist-electron/main.js",
@@ -117,6 +118,7 @@
 		"electron": "^42.11.18",
 		"electron-builder": "^26.8.1",
 		"esbuild": "^0.27.7",
+		"patch-package": "^8.0.1",
 		"sql.js": "^1.16.0",
 		"svelte": "^5.51.0",
 		"svelte-check": "^4.4.2",

@@ -13,6 +13,7 @@ import java.io.InputStream;
 import java.net.URL;
 import javax.net.ssl.HttpsURLConnection;
 
+@androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
 @CapacitorPlugin(name = "ZetaMediaDownload")
 public class ZetaMediaDownloadPlugin extends Plugin {
     private static final long MAX_BYTES = 256L * 1024 * 1024;
