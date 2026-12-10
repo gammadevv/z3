@@ -109,8 +109,16 @@
     .desktop main { min-height:0; padding:10px 0 14px; scroll-padding-top:16px; }
     .desktop :global(.page) { padding-inline:clamp(15px,2vw,30px); }
     .desktop :global(.page-title) { font-size:clamp(34px,4vw,56px); }
-    @media (min-width:1121px) {
-        .desktop.panel-open { grid-template-columns:var(--rail-width) minmax(0,1fr) min(29vw, 370px); grid-template-areas:"rail work inspector"; }
+    /* The panel stays docked down to the desktop minimum, narrowing the rail and queue at that end. */
+    @media (min-width:880px) {
+        .desktop.panel-open {
+            --rail-width:clamp(156px,13vw,202px);
+            grid-template-columns:var(--rail-width) minmax(0,1fr) clamp(240px,26vw,370px);
+            grid-template-areas:"rail work inspector";
+        }
+    }
+    @media (max-width:1120px) {
+        .desktop.panel-open :global(.page-title) { font-size:clamp(30px, 3.4vw, 44px); }
     }
     /* Recede while the full-screen player is up, then stop painting entirely. */
     .world.behind {
@@ -129,7 +137,7 @@
         scroll-padding-top: calc(var(--titlebar-h) + 74px);
         transition: padding-right 0.45s var(--ease-out);
     }
-    /* make room for the floating queue/lyrics island on wide screens */
+    /* Leave room for the floating panel on wide touch layouts. */
     @media (min-width: 1180px) {
         .world:not(.desktop).panel-open main {
             padding-right: calc(var(--panel-w) + 24px);

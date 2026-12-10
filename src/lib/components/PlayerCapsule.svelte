@@ -394,19 +394,30 @@
     .volume-flyout > :global(button), .volume-flyout > :global(.slider) { position:relative; }
     .volume-flyout::after { content:""; position:absolute; top:100%; right:35px; width:11px; height:6px; background:#262232; clip-path:polygon(0 0,100% 0,50% 100%); }
     @keyframes volume-in { from { opacity:0; translate:0 4px; } }
-    @container (max-width:600px) {
-        .controls { grid-template-columns:minmax(0,1fr) minmax(92px,30%) auto; column-gap:8px; }
-        .desktop-fav { display:none; }
+    /* Compact desktop: one row with transport and seek stacked in the middle,
+       so the seek keeps a usable width instead of being squeezed by the sides. */
+    @container (max-width:760px) {
+        .controls { grid-template-columns:minmax(0,1fr) minmax(150px,34%) auto; column-gap:10px; padding-inline:10px; }
+        .desktop-song .disc { width:36px; height:36px; }
         .desktop-seek { gap:4px; font-size:9px; }
+        .desktop-song { gap:8px; }
+    }
+    @container (max-width:600px) {
+        .controls { grid-template-columns:minmax(0,1fr) minmax(120px,32%) auto; column-gap:8px; }
         .desktop-song { gap:6px; }
+        .desktop-fav { display:none; }
     }
     @container (max-width:430px) {
-        .desktop-volume { display:none; }
         .controls { padding-inline:7px; gap:5px; }
         .transport .icon-btn, .desktop-tools .icon-btn { width:24px; }
         .desktop-song .disc { width:32px; height:32px; overflow:hidden; border-radius:8px; }
-        .desktop-song .disc :global(.cover) { max-width:100%; max-height:100%; }
         .desktop-seek > span:last-child { display:none; }
+    }
+    .desktop-song .disc :global(.cover) { max-width:100%; max-height:100%; }
+    /* Short desktop windows: trim the docked player vertically. */
+    @media (min-width:880px) and (max-height:720px) {
+        .controls { min-height:54px; padding-block:4px; }
+        .desktop-song .disc { width:38px; height:38px; }
     }
     .radio-art {
         width: 100%;

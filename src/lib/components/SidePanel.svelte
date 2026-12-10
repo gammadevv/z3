@@ -201,8 +201,16 @@
     .panel.embedded { grid-area:inspector; position:relative; inset:auto; width:auto; min-height:0; border-radius:12px; background:#16151a; box-shadow:none; backdrop-filter:none; }
     .panel.embedded.lyric-panel { background:linear-gradient(150deg, color-mix(in srgb, var(--art-1) 19%, #18171a), #151419 76%); }
     .embedded .lyrics-wrap { padding-inline:18px; }
-    @media (max-width:1120px) {
-        .panel.embedded { position:absolute; z-index:80; top:calc(var(--workspace-bar-h) + 8px); right:10px; bottom:92px; width:min(355px,calc(100vw - 20px)); box-shadow:0 16px 50px #0009; }
+    /* Below the desktop minimum the panel floats over the workspace. */
+    @media (width < 880px) {
+        .panel.embedded { position:absolute; z-index:80; top:calc(var(--workspace-bar-h) + 8px); right:10px; bottom:92px; width:min(340px,calc(100vw - 20px)); box-shadow:0 16px 50px #0009; }
+    }
+    @media (min-width:880px) and (max-height:720px) {
+        .panel.embedded header { padding:10px 10px 6px 12px; }
+        .panel.embedded .scroll { padding-bottom:14px; }
+        .panel.embedded section { margin-top:10px; }
+        .panel.embedded .q-row { padding-block:4px; }
+        .panel.embedded .autoplay { margin-top:14px; padding-top:10px; }
     }
     .panel {
         position: fixed;

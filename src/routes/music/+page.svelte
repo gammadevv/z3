@@ -309,21 +309,28 @@
 
 <div class="page">
     <section class="hero island" class:has-track={!!hero}>
-        <div class="hero-text">
-            <span class="kicker"><Icon name={greetingIcon} /> {greeting}</span>
-            {#if hero}
-                <h1 class="page-title">{heroLive ? "Now playing" : "Pick up where you left off"}</h1>
-                <div class="now">
-                    <span class="now-title ellipsis">{hero.title}</span>
-                    <span class="now-artist ellipsis">
-                        <ArtistLinks artists={hero.artists} album={hero.album} showAlbum providerHint={hero.id.startsWith("js:") ? "js" : "yt"} />
-                    </span>
-                </div>
-                {#if heroLyric}
-                    {#key heroLyric}<p class="lyric"><Icon name="mic-vocal" /><span>{heroLyric}</span></p>{/key}
+        <div class="hero-details">
+            <div class="hero-text">
+                <span class="kicker"><Icon name={greetingIcon} /> {greeting}</span>
+                {#if hero}
+                    <h1 class="page-title">{heroLive ? "Now playing" : "Pick up where you left off"}</h1>
+                    <div class="now">
+                        <span class="now-title ellipsis" title={hero.title}>{hero.title}</span>
+                        <span class="now-artist ellipsis">
+                            <ArtistLinks artists={hero.artists} album={hero.album} showAlbum providerHint={hero.id.startsWith("js:") ? "js" : "yt"} />
+                        </span>
+                    </div>
+                    {#if heroLyric}
+                        {#key heroLyric}<p class="lyric"><Icon name="mic-vocal" /><span>{heroLyric}</span></p>{/key}
+                    {/if}
+                {:else}
+                    <h1 class="page-title">What are we listening to?</h1>
+                    <p class="muted intro">Search YouTube Music or JioSaavn. Save a song to a playlist and it's yours: stored in your own folder, playable anywhere.</p>
                 {/if}
-                <div class="hero-actions">
-                    <button class="play-btn" aria-label="Play" onclick={heroPlay}>
+            </div>
+            <div class="hero-actions">
+                {#if hero}
+                    <button class="play-btn" aria-label={heroLive && !playerState.paused ? "Pause" : "Play"} onclick={heroPlay}>
                         <Icon name={heroLive && !playerState.paused ? "pause" : "play"} />
                     </button>
                     {#if heroLive}
@@ -331,23 +338,18 @@
                         <button class="btn" onclick={() => ui.openNowPlaying("visualizer")}><Icon name="audio-waveform" /> Visualize</button>
                     {/if}
                     <button class="btn" onclick={() => radioFrom(hero)}><Icon name="radio" /> Radio</button>
-                </div>
-            {:else}
-                <h1 class="page-title">What are we listening to?</h1>
-                <p class="muted intro">Search YouTube Music or JioSaavn. Save a song to a playlist and it's yours: stored in your own folder, playable anywhere.</p>
-                <div class="hero-actions">
+                {:else}
                     <a class="btn btn-primary" href="/music/search"><Icon name="search" /> Start searching</a>
-                </div>
-            {/if}
+                {/if}
+            </div>
         </div>
         {#if hero}
-            <!-- svelte-ignore a11y_click_events_have_key_events -->
-            <div class="hero-art" role="button" tabindex="0" use:tilt={{ max: 12 }} onclick={() => (heroLive ? ui.openNowPlaying() : playTrack(hero))}>
+            <button type="button" class="hero-art" aria-label={heroLive ? "Open now playing" : `Play ${hero.title}`} use:tilt={{ max: 12 }} onclick={() => (heroLive ? ui.openNowPlaying() : playTrack(hero))}>
                 {#key hero.id}
-                    <Cover thumbnails={hero.thumbnails} title={hero.title} size="100%" radius="26px" />
+                    <Cover thumbnails={hero.thumbnails} title={hero.title} size="100%" radius="var(--hero-art-radius, 26px)" />
                 {/key}
                 <div class="hero-shine"></div>
-            </div>
+            </button>
         {/if}
     </section>
 
@@ -651,6 +653,10 @@
         background: radial-gradient(closest-side, color-mix(in srgb, var(--accent) 22%, transparent), transparent);
         pointer-events: none;
     }
+    :global(.world.desktop) .page {
+        container: music-home / inline-size;
+    }
+    .hero-details,
     .hero-text {
         position: relative;
         display: flex;
@@ -658,6 +664,9 @@
         align-items: flex-start;
         gap: 14px;
         min-width: 0;
+    }
+    .hero-text {
+        align-self: stretch;
     }
     .now {
         display: flex;
@@ -726,7 +735,7 @@
         position: relative;
         aspect-ratio: 1;
         width: 100%;
-        border-radius: 26px;
+        border-radius: var(--hero-art-radius, 26px);
         cursor: pointer;
         transform: perspective(900px) rotateX(var(--rx)) rotateY(var(--ry));
         transition: transform 0.2s linear;
@@ -844,6 +853,76 @@
             max-width: 240px;
         }
     }
+    @container music-home (max-width: 860px) {
+        .hero {
+            gap: clamp(16px, 3cqi, 26px);
+            padding: clamp(18px, 3.5cqi, 30px);
+        }
+        .hero.has-track {
+            --hero-art-radius: clamp(14px, 2.5cqi, 20px);
+            grid-template-columns: minmax(0, 1fr) clamp(112px, 23cqi, 175px);
+        }
+        .hero-text,
+        .hero-details {
+            gap: 9px;
+        }
+        .hero.has-track .hero-text .page-title {
+            color: var(--text-2);
+            font-size: clamp(16px, 2.4cqi, 20px);
+            letter-spacing: -0.02em;
+            line-height: 1.15;
+        }
+        .now {
+            gap: 4px;
+            margin-top: 0;
+        }
+        .now-title {
+            display: -webkit-box;
+            -webkit-box-orient: vertical;
+            -webkit-line-clamp: 2;
+            line-clamp: 2;
+            white-space: normal;
+            overflow-wrap: anywhere;
+            font-size: clamp(26px, 4.8cqi, 38px);
+            line-height: 1.08;
+        }
+        .now-artist {
+            font-size: clamp(14px, 2.1cqi, 16px);
+        }
+        .lyric {
+            max-width: 100%;
+            font-size: 15px;
+        }
+        .lyric span {
+            overflow: hidden;
+            white-space: nowrap;
+            text-overflow: ellipsis;
+        }
+        .hero-actions {
+            gap: 8px;
+            margin-top: 2px;
+        }
+        .hero-actions .btn {
+            padding-inline: 12px;
+        }
+        .hero-actions .play-btn {
+            width: 44px;
+            height: 44px;
+        }
+    }
+    @container music-home (max-width: 620px) {
+        .has-track .hero-details {
+            display: contents;
+        }
+        .has-track .hero-art {
+            grid-area: 1 / 2;
+        }
+        .has-track .hero-actions {
+            position: relative;
+            grid-column: 1 / -1;
+            margin-top: 0;
+        }
+    }
     @media (max-width: 600px) {
         :global([data-os="android"]) .hero {
             gap: 20px;
@@ -851,6 +930,7 @@
             margin-top: 4px;
             border-radius: 26px;
         }
+        :global([data-os="android"]) .hero-details,
         :global([data-os="android"]) .hero-text {
             gap: 12px;
         }
