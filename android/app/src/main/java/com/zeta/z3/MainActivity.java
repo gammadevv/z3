@@ -8,6 +8,7 @@ import android.os.Bundle;
 public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
+        registerPlugin(ZetaAnamePlugin.class);
         registerPlugin(ZetaFilesPlugin.class);
         registerPlugin(ZetaMediaDownloadPlugin.class);
         registerPlugin(ZetaBackupsPlugin.class);

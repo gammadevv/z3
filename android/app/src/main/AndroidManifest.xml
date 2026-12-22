@@ -50,6 +50,9 @@
 
         </activity>
 
+        <activity android:name=".AnameActivity" android:exported="false"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize"
+            android:theme="@android:style/Theme.Material.NoActionBar" />
         <activity android:name=".ZetaWidgetActionActivity" android:exported="false"
             android:theme="@android:style/Theme.NoDisplay" android:excludeFromRecents="true" android:taskAffinity="" />
 

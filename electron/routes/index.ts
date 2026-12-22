@@ -1,3 +1,4 @@
+import { anameCatalogUrl, anameLink, anameWatchUrl, parseAnamePage, type AnameQuery } from '../../src/lib/aname';
 import { app, BrowserWindow, dialog, screen } from 'electron';
 import { resolve } from 'node:path';
 import { takeTrackLink } from '../lib/track-links';
@@ -411,6 +412,42 @@ export const routes = {
     ...updateRoutes,
     ...nearbyRoutes,
     ...wayshipRoutes,
+    async anameCatalog(search: AnameQuery) {
+        const response = await fetch(anameCatalogUrl(search), { signal: AbortSignal.timeout(15_000), redirect: 'error' });
+        if (!response.ok) throw new Error(`Aname returned HTTP ${response.status}`);
+        return parseAnamePage(await response.json(), search.format);
+    },
+    async watchAname(id: string) {
+        const url = anameWatchUrl(id);
+        const parent = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
+        const player = new BrowserWindow({
+            parent, width: 1100, height: 760, title: 'Zeta · Aname', backgroundColor: '#0c0c0e',
+            webPreferences: {
+                partition: 'persist:aname', sandbox: true, nodeIntegration: false, contextIsolation: true,
+                autoplayPolicy: 'no-user-gesture-required',
+            },
+        });
+        player.removeMenu();
+        const contents = player.webContents;
+        contents.setWindowOpenHandler(() => ({ action: 'deny' }));
+        const restrictNavigation = (event: Electron.Event, target: string) => {
+            if (new URL(target).origin !== new URL(url).origin) event.preventDefault();
+        };
+        contents.on("will-navigate", restrictNavigation);
+        contents.on("will-redirect", restrictNavigation);
+        contents.session.setPermissionRequestHandler((_wc, permission, callback) => callback(permission === 'fullscreen'));
+        try {
+            await player.loadURL(url);
+        } catch (error) {
+            if (player.isDestroyed()) return;
+            player.destroy();
+            throw error;
+        }
+    },
+    async openAname(target: string | AnameQuery): Promise<void> {
+        const { shell } = await import('electron');
+        await shell.openExternal(anameLink(target));
+    },
     async openScrobblingLink(url: string): Promise<void> {
         const target = new URL(url);
         if (target.protocol !== 'https:' || !['www.last.fm', 'last.fm', 'listenbrainz.org'].includes(target.hostname)) throw new Error('Invalid account connection link.');
