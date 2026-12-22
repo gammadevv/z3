@@ -13,10 +13,10 @@ final class ZetaViewController: CAPBridgeViewController {
 final class ZetaPlayer: CAPPlugin, CAPBridgedPlugin {
     let identifier = "ZetaPlayer"
     let jsName = "ZetaPlayer"
-    let pluginMethods = [
+    let pluginMethods: [CAPPluginMethod] = [
         "setSource", "setPaused", "seek", "setVolume", "clear",
         "takeWidgetCommand", "setKeepAwake", "holdForSourceTransition"
-    ].map { CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise) }
+    ].compactMap { CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise) }
 
     private let player = AVPlayer()
     private var observation: NSKeyValueObservation?
