@@ -46,7 +46,7 @@
     import { updateThumbnailUrl, getThumbnailUrl, artistNames } from "$lib/utils";
     import { isCoverUrl } from "$lib/covers";
     import type { Song } from "$lib/schema";
-    import { isAndroid } from '$lib/platform';
+    import { isMobile } from '$lib/platform';
     import AndroidPlayer from './AndroidPlayer.svelte';
     import { androidPreferences } from '$lib/state/android.svelte';
     import { ScrobbleTracker } from '$lib/scrobbling/tracker';
@@ -159,7 +159,7 @@
     function liveRadioReady() {
         if (!isLiveRadio(playerState.currentTrack?.id) || playerState.paused) return;
         playerState.isLoading = false;
-        if (!isAndroid) analyser.resume();
+        if (!isMobile) analyser.resume();
     }
 
     function failLiveRadio(reason: string) {
@@ -254,7 +254,7 @@
                 if (playerState.currentTrack?.id !== track.id) return;
                 applyCache(cache.get(track.id));
                 playerState.paused = paused;
-                if (isAndroid && position > 0) restoreAt = position;
+                if (isMobile && position > 0) restoreAt = position;
                 loadTrackLyrics(track);
                 if (position > 0 && audio) {
                     audio.addEventListener('loadedmetadata', () => {
@@ -342,7 +342,7 @@
                 if (stale || playerState.currentTrack?.id !== loadingId) return;
                 applyCache(cache.get(loadingId));
                 loadTrackLyrics(track);
-                if (isAndroid && isLiveRadio(loadingId)) playerState.isLoading = true;
+                if (isMobile && isLiveRadio(loadingId)) playerState.isLoading = true;
                 streamTrackId = loadingId;
                 failCount = 0;
                 if (arrival?.id === loadingId && playbackArrival === arrival) playerState.paused = arrival.paused;
@@ -584,7 +584,7 @@
 
     $effect(() => {
         const track = playerState.currentTrack;
-        if (isAndroid || !track || !("mediaSession" in navigator)) return;
+        if (isMobile || !track || !("mediaSession" in navigator)) return;
         navigator.mediaSession.metadata = new MediaMetadata({
             title: track.title,
             artist: artistNames(track),
@@ -594,12 +594,12 @@
     });
 
     $effect(() => {
-        if (isAndroid || !("mediaSession" in navigator)) return;
+        if (isMobile || !("mediaSession" in navigator)) return;
         navigator.mediaSession.playbackState = playerState.currentTrack ? (playerState.paused ? "paused" : "playing") : "none";
     });
 
     $effect(() => {
-        if (isAndroid || !("mediaSession" in navigator)) return;
+        if (isMobile || !("mediaSession" in navigator)) return;
         navigator.mediaSession.setActionHandler("play", () => (playerState.paused = false));
         navigator.mediaSession.setActionHandler("pause", () => (playerState.paused = true));
         navigator.mediaSession.setActionHandler("seekto", (d) => {
@@ -610,7 +610,7 @@
     });
 
     function updatePositionState() {
-        if (isAndroid || !playerState.currentTrack || !("mediaSession" in navigator) || !playerState.duration) return;
+        if (isMobile || !playerState.currentTrack || !("mediaSession" in navigator) || !playerState.duration) return;
         try {
             navigator.mediaSession.setPositionState({
                 duration: playerState.duration,
@@ -630,7 +630,7 @@
     let rpcSeekTimer: ReturnType<typeof setTimeout> | undefined;
 
     function publishRPC() {
-        if (isAndroid) return;
+        if (isMobile) return;
         clearTimeout(rpcSeekTimer);
         const track = playerState.currentTrack;
         // Every publish invalidates any artwork lookup still in flight, so a
@@ -775,7 +775,7 @@
 
 <svelte:window onkeydown={onKey} onbeforeunload={() => { scrobbler.finish(); flushListen(); saveSession(); }} />
 
-{#if isAndroid}
+{#if isMobile}
 <AndroidPlayer
     uri={streamTrackId === playerState.currentTrack?.id ? playerState.stream?.nativeUri : undefined}
     track={playerState.currentTrack}

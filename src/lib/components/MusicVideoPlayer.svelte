@@ -4,7 +4,7 @@
     import Cover from "$lib/components/Cover.svelte";
     import Slider from "$lib/components/Slider.svelte";
     import ArtistLinks from "$lib/components/ArtistLinks.svelte";
-    import { isAndroid } from "$lib/platform";
+    import { isMobile } from "$lib/platform";
     import { client } from "$lib/ephaptic";
     import {
         playerState,
@@ -354,7 +354,7 @@
     function sampleVideoFrame() {
         // Android plays cross-origin media directly. Canvas readback requires
         // CORS permission that a playable media URL may not grant.
-        if (isAndroid || !videoEl || videoEl.readyState < 2 || ui.lite) return;
+        if (isMobile || !videoEl || videoEl.readyState < 2 || ui.lite) return;
         if (!sampleCanvas) {
             sampleCanvas = document.createElement("canvas");
             sampleCanvas.width = SAMPLE_W;
@@ -520,7 +520,7 @@
     });
 
     onMount(() => {
-        const timer = isAndroid ? undefined : setInterval(sampleVideoFrame, 120);
+        const timer = isMobile ? undefined : setInterval(sampleVideoFrame, 120);
         const ro = new ResizeObserver(measureWrap);
         if (wrapEl) ro.observe(wrapEl);
         measureWrap();
@@ -581,7 +581,7 @@
                 <video
                     bind:this={videoEl}
                     src={stream.videoUrl}
-                    crossorigin={isAndroid ? undefined : "anonymous"}
+                    crossorigin={isMobile ? undefined : "anonymous"}
                     playsinline
                     muted={sameRecording || !!stream.audioUrl || playerState.muted}
                     style:transform="scale({videoScale.toFixed(4)})"
@@ -626,7 +626,7 @@
                         bind:this={audioEl}
                         src={stream.audioUrl}
                         onerror={() => { videoFailed("The video audio could not be played."); }}
-                        crossorigin={isAndroid ? undefined : "anonymous"}
+                        crossorigin={isMobile ? undefined : "anonymous"}
                     ></audio>
                 {/if}
             </div>
@@ -755,7 +755,7 @@
                     title={removeBars ? "Cropping black bars & filling screen" : "Showing original video frame"}
                     onclick={() => (removeBars = !removeBars)}
                 >
-                    <Icon name="maximize-2" /> {removeBars ? isAndroid ? "Fill" : "Auto-crop" : "Fit"}
+                    <Icon name="maximize-2" /> {removeBars ? isMobile ? "Fill" : "Auto-crop" : "Fit"}
                 </button>
                 {#if videoReady || highQuality}
                     <button class="chip" aria-label="Prefer higher video quality" aria-pressed={highQuality}

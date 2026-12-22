@@ -2,6 +2,7 @@
     import { registerPlugin, type PluginListenerHandle } from '@capacitor/core';
     import { onMount, untrack } from 'svelte';
     import { nextTrack, previousTrack } from '$lib/state/player.svelte';
+    import { isAndroid } from '$lib/platform';
     import { audioEffects } from '$lib/state/audio-effects.svelte';
     import { androidPreferences } from '$lib/state/android.svelte';
     import type { Song } from '$lib/schema';
@@ -145,7 +146,7 @@
         });
     });
     $effect(() => {
-        if (ready) void native.setAudioEffects({ bands: [...audioEffects.bands], leveling: audioEffects.leveling }).catch(() => {});
+        if (ready && isAndroid) void native.setAudioEffects({ bands: [...audioEffects.bands], leveling: audioEffects.leveling }).catch(() => {});
     });
     $effect(() => {
         if (ready) void native.setVolume({ volume: volume * volume }).catch(onerror);
@@ -154,7 +155,7 @@
         if (ready) void native.setKeepAwake({ enabled: !!uri && keepAwake && !paused }).catch(onerror);
     });
     $effect(() => {
-        if (ready) void native.setWidgetTheme({ theme: androidPreferences.widgetTheme }).catch(() => {});
+        if (ready && isAndroid) void native.setWidgetTheme({ theme: androidPreferences.widgetTheme }).catch(() => {});
     });
     $effect(() => {
         const position = currentTime;

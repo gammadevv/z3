@@ -6,7 +6,7 @@ import { libraryState, FAVOURITES_ID } from "$lib/state/library.svelte";
 import { addRadioSeed, addToQueue, isRadioContext, playNext, playPlaylist, playerState, playTrack, setShuffle, startRadio, stationDraft, snapshotRadioTracks } from "$lib/state/player.svelte";
 import { toasts } from "$lib/state/toast.svelte";
 import { ui, type MenuItem } from "$lib/state/ui.svelte";
-import { isAndroid } from '$lib/platform';
+import { isMobile } from '$lib/platform';
 import { splitArtistCredits } from "$lib/music-metadata";
 import { bestThumbnailUrl } from "$lib/utils";
 import { zetaTrackLink } from '$lib/track-links';
@@ -124,7 +124,7 @@ export function collectionMenu(col: CollectionSummary | CollectionDetails): Menu
         { label: `Save as new playlist (“${col.title}”)`, icon: "plus", action: () => saveCollectionToLibrary(col) },
         { separator: true },
         ...libraryState.playlists
-            .filter((p) => p.id !== "music-folder" && (!isAndroid || p.id !== "downloads"))
+            .filter((p) => p.id !== "music-folder" && (!isMobile || p.id !== "downloads"))
             .map((p) => ({
                 label: p.name,
                 icon: p.id === FAVOURITES_ID ? "heart" : "list-music",
@@ -219,7 +219,7 @@ export function playlistSubmenu(track: Song): MenuItem[] {
     return [
         { label: "New playlist…", icon: "plus", action: () => createPlaylistWith(track) },
         { separator: true },
-        ...libraryState.playlists.filter((p) => p.id !== 'music-folder' && (!isAndroid || p.id !== 'downloads')).map((p) => ({
+        ...libraryState.playlists.filter((p) => p.id !== 'music-folder' && (!isMobile || p.id !== 'downloads')).map((p) => ({
             label: p.name,
             icon: p.id === FAVOURITES_ID ? "heart" : "list-music",
             checked: libraryState.isInPlaylist(p.id, track.id),
@@ -233,7 +233,7 @@ export function trackMenu(track: Song, opts: { playlist?: Playlist | null; extra
     const fav = libraryState.isFavourite(track.id);
     const url = songUrl(track);
     const appLink = zetaTrackLink(track.id);
-    const editable = opts.playlist && opts.playlist.id !== 'music-folder' && !(isAndroid && opts.playlist.id === 'downloads') && libraryState.playlists.some((p) => p.id === opts.playlist!.id);
+    const editable = opts.playlist && opts.playlist.id !== 'music-folder' && !(isMobile && opts.playlist.id === 'downloads') && libraryState.playlists.some((p) => p.id === opts.playlist!.id);
     const index = opts.playlist?.tracks.findIndex((song) => song.id === track.id) ?? -1;
     const move = async (delta: number) => {
         const playlist = opts.playlist ? libraryState.getPlaylist(opts.playlist.id) : undefined;
@@ -294,12 +294,12 @@ export function trackMenu(track: Song, opts: { playlist?: Playlist | null; extra
         ...(editable
             ? [{ label: "Remove from this playlist", icon: "trash-2", danger: true, action: () => libraryState.removeFromPlaylist(opts.playlist!.id, track.id) }]
             : []),
-        ...(isAndroid && editable ? [
+        ...(isMobile && editable ? [
             { label: 'Move up', icon: 'arrow-up', disabled: index <= 0, action: () => move(-1) },
             { label: 'Move down', icon: 'arrow-down', disabled: index < 0 || index >= (opts.playlist?.tracks.length ?? 0) - 1, action: () => move(1) },
         ] : []),
         ...(!track.isDownloaded ? [{ label: "Add to download queue", icon: "download", action: () => downloads.add([track]) }] : []),
-        ...(isAndroid ? [{
+        ...(isMobile ? [{
             label: track.isDownloaded ? 'Share audio file…' : 'Share song…', icon: 'share-2',
             action: async () => {
                 try { await (await import('$lib/android/share')).shareSong(track); }

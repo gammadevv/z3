@@ -1,3 +1,4 @@
+import { isAndroid, isIOS } from '../platform';
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 import { Directory, Filesystem } from '@capacitor/filesystem';
 import { FileTransfer } from '@capacitor/file-transfer';
@@ -74,7 +75,7 @@ async function reportOnlineRequestError(requestId: string, error: unknown) {
     }
 }
 
-const onlineBridgeListeners = Promise.all([
+const onlineBridgeListeners = isAndroid ? Promise.all([
     onlineBridge.addListener('onlineSearch', async ({ requestId, query }) => {
         try {
             const results = await Promise.allSettled([
@@ -116,7 +117,7 @@ const onlineBridgeListeners = Promise.all([
         console.error('[android-auto] Could not disable the unavailable online music bridge:', bridgeError);
     });
     return [] as PluginListenerHandle[];
-});
+}) : undefined;
 
 void onlineBridgeListeners;
 
@@ -163,6 +164,7 @@ async function download(id: string, track?: Song, save = true, quality: AudioQua
         });
         let lastError: unknown;
         for await (const audio of providers.resolveAudioCandidates(id, quality)) {
+            if (isIOS && audio.mimetype.includes('webm')) continue;
             const extension = audio.mimetype.includes('webm') ? 'webm' : audio.mimetype.startsWith('video/') ? 'mp4' : 'm4a';
             const path = `${MUSIC_PATH}/audio/${encodeURIComponent(id)}${save ? '' : '.' + quality}.${extension}`;
             const ticket = crypto.randomUUID();
@@ -171,7 +173,7 @@ async function download(id: string, track?: Song, save = true, quality: AudioQua
             try {
                 const destination = await Filesystem.getUri({ directory, path: temp });
                 const media = new URL(audio.url);
-                if (id.startsWith('yt:') && (audio.contentLength || (onPlayable && media.protocol === 'https:' && media.hostname.endsWith('.googlevideo.com') && media.pathname === '/videoplayback'))) {
+                if (isAndroid && id.startsWith('yt:') && (audio.contentLength || (onPlayable && media.protocol === 'https:' && media.hostname.endsWith('.googlevideo.com') && media.pathname === '/videoplayback'))) {
                     if (onPlayable) {
                         listener = await rangedDownload.addListener('playable', (event) => {
                             if (event.ticket === ticket) onPlayable(`zeta-buffer://audio/${ticket}`, audio.mimetype);
@@ -221,6 +223,8 @@ export async function importAudio(): Promise<void> {
     });
 }
 
+const iosUpdateStatus = () => ({ current: "", phase: "idle" as const });
+
 export const androidClient: Routes = {
     ...androidScrobbling,
     nearbyListen: () => nearby.listen(),
@@ -228,7 +232,7 @@ export const androidClient: Routes = {
     nearbyClose: () => nearby.close(),
     nearbySend: (addresses, port, packet) => nearby.send({ addresses, port, packet }),
     async wayshipConnect(deviceName) {
-        const label = (deviceName?.trim() || 'Android').slice(0, 60);
+        const label = (deviceName?.trim() || (isIOS ? 'iPhone' : 'Android')).slice(0, 60);
         const url = new URL('https://wayship.link/connect');
         url.searchParams.set('app', 'zeta');
         url.searchParams.set('name', 'Zeta');
@@ -268,9 +272,9 @@ export const androidClient: Routes = {
             await Browser.close().catch(() => {});
         }
     },
-    updateStatus: async () => (await import('./updates')).updateRoutes.updateStatus(),
-    checkForZetaUpdate: async () => (await import('./updates')).updateRoutes.checkForZetaUpdate(),
-    applyZetaUpdate: async () => (await import('./updates')).updateRoutes.applyZetaUpdate(),
+    updateStatus: async () => isIOS ? iosUpdateStatus() : (await import('./updates')).updateRoutes.updateStatus(),
+    checkForZetaUpdate: async () => isIOS ? iosUpdateStatus() : (await import('./updates')).updateRoutes.checkForZetaUpdate(),
+    applyZetaUpdate: async () => isIOS ? iosUpdateStatus() : (await import('./updates')).updateRoutes.applyZetaUpdate(),
     async openScrobblingLink(url) {
         const target = new URL(url);
         if (target.protocol !== 'https:' || !['www.last.fm', 'last.fm', 'listenbrainz.org'].includes(target.hostname)) throw new Error('Invalid account connection link.');
@@ -326,7 +330,7 @@ export const androidClient: Routes = {
         const save = !!indexed?.file || (persist && !!indexed);
         let earlyUri: string | undefined;
         let onPlayable: ((uri: string, mimetype: string) => void) | undefined;
-        const opening = progressive && !indexed?.file && id.startsWith('yt:') ? new Promise<Stream>((resolve) => {
+        const opening = isAndroid && progressive && !indexed?.file && id.startsWith('yt:') ? new Promise<Stream>((resolve) => {
             onPlayable = (uri, mimetype) => {
                 if (earlyUri) return;
                 earlyUri = uri;

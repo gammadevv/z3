@@ -9,7 +9,7 @@ export default defineConfig(({ mode }) => ({
     plugins: [
         sveltekit(),
         devtoolsJson(),
-        mode !== 'android' && electron({
+        !['android', 'ios'].includes(mode) && electron({
             main: {
                 // main.ts runs in Electron's main process; backend.ts is the
                 // utility process that does all the heavy lifting.

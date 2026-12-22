@@ -19,7 +19,7 @@
     import type { Artist, CollectionSummary, Song } from "$lib/schema";
     import { fly } from "svelte/transition";
     import { tick } from "svelte";
-    import { isAndroid } from '$lib/platform';
+    import { isMobile } from '$lib/platform';
 
     let { inset = false }: { inset?: boolean } = $props();
 
@@ -134,7 +134,7 @@
     }
 
     function openLibrary() {
-        if (isAndroid || inset) return;
+        if (isMobile || inset) return;
         clearTimeout(libraryTimer);
         libraryOpen = true;
     }
@@ -182,7 +182,7 @@
         </div>
 
         <div class="items">
-            {#if isAndroid}
+            {#if isMobile}
                 <a
                     href="/music"
                     class="item"
@@ -668,22 +668,22 @@
         box-shadow: var(--shadow-lg);
     }
     .android-nav-label { display: none; }
-    :global([data-os="android"]) .dock-wrap {
+    :global(:is([data-os="android"], [data-os="ios"])) .dock-wrap {
         top: calc(env(safe-area-inset-top, 0px) + 8px);
         width: calc(100vw - 24px);
         max-width: 520px;
     }
-    :global([data-os="android"]) .item {
+    :global(:is([data-os="android"], [data-os="ios"])) .item {
         min-height: 44px;
     }
-    :global([data-os="android"]) .item span {
+    :global(:is([data-os="android"], [data-os="ios"])) .item span {
         display: inline;
         font-size: 11px;
     }
-    :global([data-os="android"]) .search {
+    :global(:is([data-os="android"], [data-os="ios"])) .search {
         height: 46px;
     }
-    :global([data-os="android"]) .provider-picker summary {
+    :global(:is([data-os="android"], [data-os="ios"])) .provider-picker summary {
         min-height: 40px;
     }
     .search-hints {
@@ -831,11 +831,11 @@
             padding: 0 12px;
         }
     }
-    :global([data-os="android"]) .arrows,
-    :global([data-os="android"]) .mark { display: none; }
+    :global(:is([data-os="android"], [data-os="ios"])) .arrows,
+    :global(:is([data-os="android"], [data-os="ios"])) .mark { display: none; }
 
     @media (max-width: 600px) {
-        :global([data-os="android"]) .dock {
+        :global(:is([data-os="android"], [data-os="ios"])) .dock {
             width: calc(100vw - 28px);
             height: auto;
             min-height: 0;
@@ -848,8 +848,8 @@
             background: rgb(12 10 18 / 0.94);
             box-shadow: 0 18px 44px -22px rgb(0 0 0 / 0.9), inset 0 1px 0 rgb(255 255 255 / 0.08);
         }
-        :global([data-os="android"]) .items { display: contents; }
-        :global([data-os="android"]) .search {
+        :global(:is([data-os="android"], [data-os="ios"])) .items { display: contents; }
+        :global(:is([data-os="android"], [data-os="ios"])) .search {
             order: 2;
             width: 100%;
             flex: 0 0 100%;
@@ -859,10 +859,10 @@
             background: rgb(255 255 255 / 0.075);
             box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.08);
         }
-        :global([data-os="android"]) .lib { order: 1; }
-        :global([data-os="android"]) .items > .item,
-        :global([data-os="android"]) .lib > .item,
-        :global([data-os="android"]) .tail > a {
+        :global(:is([data-os="android"], [data-os="ios"])) .lib { order: 1; }
+        :global(:is([data-os="android"], [data-os="ios"])) .items > .item,
+        :global(:is([data-os="android"], [data-os="ios"])) .lib > .item,
+        :global(:is([data-os="android"], [data-os="ios"])) .tail > a {
             order: 1;
             display: flex;
             flex: 1 1 0;
@@ -876,19 +876,19 @@
             border-radius: 15px;
             color: var(--text-3);
         }
-        :global([data-os="android"]) .tail { display: contents; }
-        :global([data-os="android"]) .item {
+        :global(:is([data-os="android"], [data-os="ios"])) .tail { display: contents; }
+        :global(:is([data-os="android"], [data-os="ios"])) .item {
             font-size: 11.5px;
             font-weight: 650;
             letter-spacing: 0;
         }
-        :global([data-os="android"]) .item.active,
-        :global([data-os="android"]) .tail > a.on {
+        :global(:is([data-os="android"], [data-os="ios"])) .item.active,
+        :global(:is([data-os="android"], [data-os="ios"])) .tail > a.on {
             color: var(--accent);
             background: color-mix(in srgb, var(--accent) 13%, transparent);
         }
-        :global([data-os="android"]) .item span,
-        :global([data-os="android"]) .android-nav-label {
+        :global(:is([data-os="android"], [data-os="ios"])) .item span,
+        :global(:is([data-os="android"], [data-os="ios"])) .android-nav-label {
             display: block;
             overflow: hidden;
             max-width: 100%;
@@ -897,21 +897,21 @@
             text-overflow: ellipsis;
             white-space: nowrap;
         }
-        :global([data-os="android"]) .item :global(svg),
-        :global([data-os="android"]) .tail > a :global(svg) {
+        :global(:is([data-os="android"], [data-os="ios"])) .item :global(svg),
+        :global(:is([data-os="android"], [data-os="ios"])) .tail > a :global(svg) {
             width: 19px;
             height: 19px;
         }
-        :global([data-os="android"]) .provider-picker { max-width: 118px; }
-        :global([data-os="android"]) .provider-picker summary {
+        :global(:is([data-os="android"], [data-os="ios"])) .provider-picker { max-width: 118px; }
+        :global(:is([data-os="android"], [data-os="ios"])) .provider-picker summary {
             min-height: 38px;
             gap: 4px;
             padding-inline: 9px;
             border-radius: 12px;
             background: rgb(255 255 255 / 0.075);
         }
-        :global([data-os="android"]) .provider-picker summary span { font-size: 11px; }
-        :global([data-os="android"]) .suggestions {
+        :global(:is([data-os="android"], [data-os="ios"])) .provider-picker summary span { font-size: 11px; }
+        :global(:is([data-os="android"], [data-os="ios"])) .suggestions {
             width: 100%;
             max-height: min(54vh, 440px);
             overflow-y: auto;
@@ -919,9 +919,9 @@
             border-radius: 20px;
             background: rgb(12 10 18 / 0.98);
         }
-        :global([data-os="android"]) .sugg { min-height: 48px; }
-        :global([data-os="android"]) .quick-sugg { min-height: 56px; }
-        :global([data-os="android"]) .quick-add {
+        :global(:is([data-os="android"], [data-os="ios"])) .sugg { min-height: 48px; }
+        :global(:is([data-os="android"], [data-os="ios"])) .quick-sugg { min-height: 56px; }
+        :global(:is([data-os="android"], [data-os="ios"])) .quick-add {
             width: 44px;
             height: 44px;
             flex-basis: 44px;

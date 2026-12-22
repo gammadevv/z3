@@ -2,7 +2,7 @@ import { analyser } from '$lib/audio/analyser';
 import {
     DISCORD_VOICE_BUFFER_LIMIT, DISCORD_VOICE_PATH, DISCORD_VOICE_PORT, voiceProof,
 } from '$lib/discord-voice-relay';
-import { isAndroid } from '$lib/platform';
+import { isMobile } from '$lib/platform';
 import type { DiscordVoiceStream } from '$lib/wayship-discord';
 
 const MIME = 'audio/webm;codecs=opus';
@@ -18,7 +18,7 @@ class DiscordVoice {
     private capture: Capture | undefined;
 
     get available() {
-        return !isAndroid && typeof MediaRecorder !== 'undefined' &&
+        return !isMobile && typeof MediaRecorder !== 'undefined' &&
             MediaRecorder.isTypeSupported(MIME) && analyser.canCapture;
     }
 

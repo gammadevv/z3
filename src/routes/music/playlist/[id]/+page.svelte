@@ -547,8 +547,8 @@
         .stats { flex-wrap: wrap; gap: 4px 12px; }
     }
     @media (orientation: landscape) and (max-height: 600px) {
-        :global([data-os="android"]) .layout { grid-template-columns: 1fr; gap: 16px; }
-        :global([data-os="android"]) .sleeve {
+        :global(:is([data-os="android"], [data-os="ios"])) .layout { grid-template-columns: 1fr; gap: 16px; }
+        :global(:is([data-os="android"], [data-os="ios"])) .sleeve {
             position: static;
             display: grid;
             grid-template-columns: 64px minmax(0, 1fr) auto;
@@ -556,8 +556,8 @@
             gap: 16px;
             padding: 14px;
         }
-        :global([data-os="android"]) .sleeve .actions { grid-column: auto; }
-        :global([data-os="android"]) .name { font-size: 24px; }
-        :global([data-os="android"]) .stats { flex-wrap: wrap; gap: 4px 12px; }
+        :global(:is([data-os="android"], [data-os="ios"])) .sleeve .actions { grid-column: auto; }
+        :global(:is([data-os="android"], [data-os="ios"])) .name { font-size: 24px; }
+        :global(:is([data-os="android"], [data-os="ios"])) .stats { flex-wrap: wrap; gap: 4px 12px; }
     }
 </style>

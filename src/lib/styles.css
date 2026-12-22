@@ -87,21 +87,21 @@
     --wc-right: 116px;
 }
 
-[data-os="android"] {
+:is([data-os="android"], [data-os="ios"]) {
     --titlebar-h: env(safe-area-inset-top, 0px);
     --window-radius: 0px;
 }
 
-[data-os="android"] .capsule {
+:is([data-os="android"], [data-os="ios"]) .capsule {
     bottom: calc(12px + env(safe-area-inset-bottom, 0px));
     max-width: calc(100vw - 24px);
 }
 
-[data-os="android"] .world main {
+:is([data-os="android"], [data-os="ios"]) .world main {
     padding-bottom: calc(120px + env(safe-area-inset-bottom, 0px));
     scroll-padding-bottom: calc(120px + env(safe-area-inset-bottom, 0px));
 }
-[data-os="android"] .world:has(.capsule.expanded) main {
+:is([data-os="android"], [data-os="ios"]) .world:has(.capsule.expanded) main {
     padding-bottom: calc(240px + env(safe-area-inset-bottom, 0px));
     scroll-padding-bottom: calc(240px + env(safe-area-inset-bottom, 0px));
 }

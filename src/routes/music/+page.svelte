@@ -924,52 +924,52 @@
         }
     }
     @media (max-width: 600px) {
-        :global([data-os="android"]) .hero {
+        :global(:is([data-os="android"], [data-os="ios"])) .hero {
             gap: 20px;
             padding: 26px 22px 24px;
             margin-top: 4px;
             border-radius: 26px;
         }
-        :global([data-os="android"]) .hero-details,
-        :global([data-os="android"]) .hero-text {
+        :global(:is([data-os="android"], [data-os="ios"])) .hero-details,
+        :global(:is([data-os="android"], [data-os="ios"])) .hero-text {
             gap: 12px;
         }
-        :global([data-os="android"]) .hero .page-title {
+        :global(:is([data-os="android"], [data-os="ios"])) .hero .page-title {
             max-width: 12ch;
             font-size: clamp(34px, 9.5vw, 40px);
             line-height: 1;
         }
-        :global([data-os="android"]) .hero .intro {
+        :global(:is([data-os="android"], [data-os="ios"])) .hero .intro {
             max-width: 36ch;
             font-size: 14px;
             line-height: 1.55;
         }
-        :global([data-os="android"]) .hero-actions {
+        :global(:is([data-os="android"], [data-os="ios"])) .hero-actions {
             width: 100%;
             gap: 8px;
             margin-top: 4px;
         }
-        :global([data-os="android"]) .hero-actions .btn {
+        :global(:is([data-os="android"], [data-os="ios"])) .hero-actions .btn {
             justify-content: center;
             min-height: 46px;
             padding-inline: 16px;
             border-radius: 15px;
         }
-        :global([data-os="android"]) .section {
+        :global(:is([data-os="android"], [data-os="ios"])) .section {
             margin-top: 30px;
         }
-        :global([data-os="android"]) .section-head {
+        :global(:is([data-os="android"], [data-os="ios"])) .section-head {
             align-items: flex-end;
             gap: 10px;
             margin-bottom: 8px;
         }
-        :global([data-os="android"]) .section-title {
+        :global(:is([data-os="android"], [data-os="ios"])) .section-title {
             font-size: 20px;
         }
-        :global([data-os="android"]) .section-sub {
+        :global(:is([data-os="android"], [data-os="ios"])) .section-sub {
             font-size: 11.5px;
         }
-        :global([data-os="android"]) .shelf {
+        :global(:is([data-os="android"], [data-os="ios"])) .shelf {
             grid-auto-columns: 150px;
             gap: 14px;
             padding: 12px 18px 20px;

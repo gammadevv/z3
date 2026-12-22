@@ -7,7 +7,7 @@
     import { ui } from "$lib/state/ui.svelte";
     import { createPlaylistWith, openPlaylist } from "$lib/actions";
     import { settingsState } from "$lib/state/settings.svelte";
-    import { isAndroid } from "$lib/platform";
+    import { isMobile } from "$lib/platform";
     import { formatLongDuration } from "$lib/utils";
     import type { Playlist } from "$lib/schema";
 
@@ -46,7 +46,7 @@
                     if (url) await settingsState.importPlaylistLink(url);
                 },
             },
-            ...(!isAndroid ? [
+            ...(!isMobile ? [
                 { label: "Import M3U playlist…", icon: "list-music" as const, action: () => settingsState.importM3uPlaylist() },
                 { label: "Import Spotify CSV…", icon: "list-music" as const, action: () => settingsState.importSpotifyPlaylist() },
             ] : []),

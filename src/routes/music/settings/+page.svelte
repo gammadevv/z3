@@ -9,7 +9,7 @@
     import { playerState, setAutoplay, setWeakConnectionMode } from "$lib/state/player.svelte";
     import { ui } from "$lib/state/ui.svelte";
     import { VISUALIZER_PACKS } from "$lib/visualizer/packs";
-    import { isAndroid } from '$lib/platform';
+    import { isAndroid, isMobile, isIOS } from '$lib/platform';
     import { libraryState } from '$lib/state/library.svelte';
     import { toasts } from '$lib/state/toast.svelte';
     import { androidPreferences } from '$lib/state/android.svelte';
@@ -49,7 +49,7 @@
     }
 
     onMount(() => {
-        if (!isAndroid) void refreshBrowserProfiles();
+        if (!isMobile) void refreshBrowserProfiles();
         void settingsState.refreshBackupHistory().catch((error) => toasts.error(error));
     });
 
@@ -121,6 +121,9 @@
         </div>
     </section>
 
+    {#if isIOS}
+    <section class="group"><h2>iOS preview</h2><p class="muted">File import, backup file pickers, and sound effects are pending on iOS.</p></section>
+    {/if}
     {#if isAndroid}
     <section class="group">
         <h2><Icon name="smartphone" /> On this device</h2>
@@ -185,7 +188,7 @@
                     onclick={() => settingsState.setPreferLocalSearchResults(!settingsState.preferLocalSearchResults)}
                 ></button>
             </div>
-            {#if !isAndroid}
+            {#if !isMobile}
             <div class="row">
                 <div>
                     <strong>Discord Rich Presence</strong>
@@ -204,7 +207,7 @@
         </div>
     </section>
 
-    {#if !isAndroid}
+    {#if !isMobile}
     <section class="group">
         <h2><Icon name="play" /> YouTube</h2>
         <div class="card block">
@@ -322,7 +325,7 @@
     <section class="group">
         <h2><Icon name="sparkles" /> Appearance</h2>
         <div class="card rows">
-            {#if !isAndroid}
+            {#if !isMobile}
                 <div class="row">
                     <div>
                         <strong>Minimize to tray</strong>
@@ -409,7 +412,7 @@
 
     <ScrobblingSettings />
 
-    {#if !isAndroid}
+    {#if !isMobile}
     <section class="group">
         <h2><Icon name="folder" /> Music folder</h2>
         <div class="card block">
@@ -482,10 +485,12 @@
         </div>
     </section>
 
+    {#if !isIOS}
     <section class="group">
         <h2><Icon name="sliders-horizontal" /> Sound</h2>
         <AudioEffects />
     </section>
+    {/if}
     <section class="group">
         <h2><Icon name="library" /> Library maintenance</h2>
         <LibraryMaintenance />
@@ -498,6 +503,7 @@
         </div>
     </section>
 
+    {#if !isIOS}
     <section class="group">
         <h2><Icon name="folder" /> Zeta backup</h2>
         <div class="card block">
@@ -557,7 +563,9 @@
             {/if}
         </div>
     </section>
+    {/if}
 
+    {#if !isIOS}
     <section class="group">
         <h2><Icon name="arrow-right-left" /> Muzza</h2>
         <div class="card block">
@@ -578,6 +586,7 @@
             </div>
         </div>
     </section>
+    {/if}
 </div>
 
 <style>

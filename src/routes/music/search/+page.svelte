@@ -513,16 +513,16 @@
         }
     }
     @media (max-width: 600px) {
-        :global([data-os="android"]) .results-head {
+        :global(:is([data-os="android"], [data-os="ios"])) .results-head {
             gap:5px; margin:0 0 10px; padding:8px 3px 3px;
         }
-        :global([data-os="android"]) .results-head .page-title {
+        :global(:is([data-os="android"], [data-os="ios"])) .results-head .page-title {
             font-size:clamp(22px, 6.5vw, 30px); margin:0;
         }
-        :global([data-os="android"]) .results-grid {
+        :global(:is([data-os="android"], [data-os="ios"])) .results-grid {
             gap: 14px;
         }
-        :global([data-os="android"]) .top {
+        :global(:is([data-os="android"], [data-os="ios"])) .top {
             display:grid;
             grid-template-columns:clamp(88px,25vw,126px) minmax(0,1fr);
             grid-template-areas:"art tag" "art title" "art artist" "art actions";
@@ -531,19 +531,19 @@
             padding:12px;
             border-radius: 22px;
         }
-        :global([data-os="android"]) .top-art {
+        :global(:is([data-os="android"], [data-os="ios"])) .top-art {
             grid-area:art; width:100%; margin:0;
             border-radius: 18px;
         }
-        :global([data-os="android"]) .top .kicker { grid-area:tag; font-size:10px; }
-        :global([data-os="android"]) .top > p { grid-area:artist; font-size:12px; margin:0; }
-        :global([data-os="android"]) .top-actions { grid-area:actions; margin:3px 0 0; gap:7px; }
-        :global([data-os="android"]) .top-actions .play-btn { width:34px; height:34px; }
-        :global([data-os="android"]) .top-actions .btn { height:34px; min-height:34px; }
-        :global([data-os="android"]) .top-title {
+        :global(:is([data-os="android"], [data-os="ios"])) .top .kicker { grid-area:tag; font-size:10px; }
+        :global(:is([data-os="android"], [data-os="ios"])) .top > p { grid-area:artist; font-size:12px; margin:0; }
+        :global(:is([data-os="android"], [data-os="ios"])) .top-actions { grid-area:actions; margin:3px 0 0; gap:7px; }
+        :global(:is([data-os="android"], [data-os="ios"])) .top-actions .play-btn { width:34px; height:34px; }
+        :global(:is([data-os="android"], [data-os="ios"])) .top-actions .btn { height:34px; min-height:34px; }
+        :global(:is([data-os="android"], [data-os="ios"])) .top-title {
             grid-area:title; font-size:20px; margin:0;
         }
-        :global([data-os="android"]) .list-actions {
+        :global(:is([data-os="android"], [data-os="ios"])) .list-actions {
             position:static; padding:4px 0;
         }
     }

@@ -1,7 +1,7 @@
 import { browser } from '$app/environment';
 import { CapacitorHttp, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 import { client } from '$lib/ephaptic';
-import { isAndroid } from '$lib/platform';
+import { isAndroid, isIOS } from '$lib/platform';
 import { DISCORD_PEER_PREFIX, DISCORD_PROTOCOL, DiscordRequests } from '$lib/wayship-discord';
 import { canAutoSyncWayshipPeer, nextWayshipRetry, WayshipHttpError, WayshipSignalInbox, type WayshipLinkMode } from '$lib/wayship-recovery';
 import { runDiscordCommand } from './discord-remote.svelte';
@@ -83,7 +83,7 @@ class WayshipState {
     avatarUrl = $state(this.saved.avatarUrl ?? '');
     connId = $state<number | null>(this.saved.connId ?? null);
     peerId = $state(this.saved.peerId && /^[A-Za-z0-9._:-]{4,64}$/.test(this.saved.peerId) ? this.saved.peerId : randomPeerId());
-    deviceName = $state(this.saved.deviceName || (isAndroid ? 'Android' : 'Desktop'));
+    deviceName = $state(this.saved.deviceName || (isIOS ? 'iPhone' : isAndroid ? 'Android' : 'Desktop'));
 
     private deviceAlias = this.saved.deviceAlias || '';
     pinnedPeer = $state(this.saved.pinnedPeer || '');
@@ -384,7 +384,7 @@ class WayshipState {
             body: JSON.stringify({
                 peer_id: this.peerId,
                 device_name: this.deviceName,
-                meta: { platform: isAndroid ? 'android' : 'desktop', backupPreview: true, librarySync: true, playbackTransfer: 1 },
+                meta: { platform: isIOS ? 'ios' : isAndroid ? 'android' : 'desktop', backupPreview: true, librarySync: true, playbackTransfer: 1 },
             }),
         });
         session.controller.signal.throwIfAborted();

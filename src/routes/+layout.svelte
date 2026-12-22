@@ -2,7 +2,7 @@
 	import "$lib/styles.css";
 	import Toaster from "$lib/components/Toaster.svelte";
 	import { onMount } from 'svelte';
-	import { isAndroid } from '$lib/platform';
+	import { isAndroid, isMobile } from '$lib/platform';
 	import { ui } from '$lib/state/ui.svelte';
 	import { artworkState } from '$lib/state/artwork.svelte';
 	import { androidPreferences } from '$lib/state/android.svelte';
@@ -20,7 +20,7 @@
 	onMount(() => updates.start());
 	onMount(listenForTrackLinks);
 	onMount(() => {
-		if (!isAndroid && ui.minimizeToTray) void client.windowSetMinimizeToTray(true).then((enabled) => {
+		if (!isMobile && ui.minimizeToTray) void client.windowSetMinimizeToTray(true).then((enabled) => {
 			if (!enabled) { ui.minimizeToTray = false; ui.save(); }
 		}).catch(() => {});
 	});

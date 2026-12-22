@@ -1,10 +1,9 @@
 import { connect } from '@ephaptic/client';
 
 import type { Routes } from '../../electron/main';
-import { isAndroid } from './platform';
+import { isMobile } from './platform';
 
-// Only load the mobile services on Android; desktop keeps its Electron IPC
-// transport and never initializes the native filesystem or music clients.
-export const client: Routes = isAndroid
+// Mobile uses Capacitor services. Desktop keeps its Electron IPC transport.
+export const client: Routes = isMobile
     ? (await import('./android/client')).androidClient
     : connect();

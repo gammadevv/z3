@@ -20,7 +20,7 @@
     import { onDestroy, onMount } from "svelte";
     import { prefersReducedMotion } from "svelte/motion";
     import { settingsState } from "$lib/state/settings.svelte";
-    import { isAndroid } from '$lib/platform';
+    import { isMobile } from '$lib/platform';
 
     let { children } = $props();
 
@@ -31,7 +31,7 @@
     // Each page starts at the top.
     afterNavigate(() => {
         main?.scrollTo({ top: 0 });
-        if (isAndroid && ui.sidePanel) { ui.sidePanel = null; ui.save(); }
+        if (isMobile && ui.sidePanel) { ui.sidePanel = null; ui.save(); }
     });
 </script>
 
@@ -40,28 +40,28 @@
     hidden={ui.nowPlayingOpen && ui.nowPlayingMode !== "lyrics" && ui.nowPlayingMode !== "stage"}
 />
 
-{#if !isAndroid}
+{#if !isMobile}
     <TitleBar hidden={ui.nowPlayingOpen}>
         {#snippet toolbar()}<Dock inset />{/snippet}
     </TitleBar>
 {/if}
 
-<div class="world" class:desktop={!isAndroid} class:behind={ui.nowPlayingOpen} class:panel-open={!!ui.sidePanel}>
-    {#if !isAndroid}<WorkspaceRail />{/if}
+<div class="world" class:desktop={!isMobile} class:behind={ui.nowPlayingOpen} class:panel-open={!!ui.sidePanel}>
+    {#if !isMobile}<WorkspaceRail />{/if}
     <div class="bench">
-        {#if isAndroid}<Dock />{/if}
+        {#if isMobile}<Dock />{/if}
         <main bind:this={main}>
             {#key page.url.pathname}
-                <div class="route" in:fly={{ y: isAndroid ? 12 : 9, duration: ui.lite || prefersReducedMotion.current ? 0 : 235, opacity: 0.45 }}>
+                <div class="route" in:fly={{ y: isMobile ? 12 : 9, duration: ui.lite || prefersReducedMotion.current ? 0 : 235, opacity: 0.45 }}>
                     {@render children()}
                 </div>
             {/key}
         </main>
-        <PlayerCapsule docked={!isAndroid} />
+        <PlayerCapsule docked={!isMobile} />
     </div>
 
     {#if ui.sidePanel}
-        <SidePanel embedded={!isAndroid} />
+        <SidePanel embedded={!isMobile} />
     {/if}
 </div>
 
@@ -147,10 +147,10 @@
         min-height: 100%;
     }
     @media (max-width: 600px) {
-        :global([data-os="android"]) .world:has(:global(.search)) main {
+        :global(:is([data-os="android"], [data-os="ios"])) .world:has(:global(.search)) main {
             padding-top: calc(var(--titlebar-h) + 146px);
         }
-        :global([data-os="android"]) :global(.page) {
+        :global(:is([data-os="android"], [data-os="ios"])) :global(.page) {
             padding: 8px 18px 40px;
         }
     }
