@@ -4,6 +4,4 @@
     <string name="title_activity_main">Zeta</string>
     <string name="package_name">com.zeta.z3</string>
     <string name="custom_url_scheme">com.zeta.z3</string>
-    <string name="aname_close">Back to Zeta</string>
-    <string name="aname_browser">Open in browser</string>
 </resources>
