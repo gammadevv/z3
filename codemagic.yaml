@@ -20,11 +20,30 @@ workflows:
             -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath build-ios CODE_SIGNING_ALLOWED=NO build
           ditto -c -k --keepParent build-ios/Build/Products/Debug-iphonesimulator/App.app Zeta-iOS-Simulator.zip
+      - name: Launch Zeta on an iPhone simulator
+        script: |
+          set -e
+          mkdir -p simulator-report
+          app=build-ios/Build/Products/Debug-iphonesimulator/App.app
+          udid=$(xcrun simctl list devices available -j | node -e 'let s=""; process.stdin.on("data",x=>s+=x);process.stdin.on("end",()=>{const devices=Object.values(JSON.parse(s).devices).flat();const phone=devices.find(d=>d.name==="iPhone 17")||devices.find(d=>d.name.startsWith("iPhone"));if(!phone)process.exit(1);console.log(phone.udid)})')
+          trap 'xcrun simctl shutdown "$udid" >/dev/null 2>&1 || true' EXIT
+          xcrun simctl boot "$udid"
+          xcrun simctl bootstatus "$udid" -b
+          xcrun simctl status_bar "$udid" override --time '9:41' --dataNetwork wifi --wifiMode active --wifiBars 3 --cellularMode active --cellularBars 4 --batteryState unplugged --batteryLevel 100
+          xcrun simctl install "$udid" "$app"
+          xcrun simctl launch "$udid" com.zeta.z3 | tee simulator-report/launch.txt
+          pid=$(awk '{print $NF}' simulator-report/launch.txt)
+          test "$pid" -gt 0
+          sleep 12
+          xcrun simctl io "$udid" screenshot simulator-report/Zeta-iPhone.png
+          xcrun simctl spawn "$udid" log show --last 2m --predicate 'process == "App"' > simulator-report/runtime.log
+          xcrun simctl spawn "$udid" launchctl list | awk -v pid="$pid" '$1 == pid && /com.zeta.z3/ { live=1 } END { exit !live }'
     artifacts:
       - Zeta-iOS-Simulator.zip
+      - simulator-report/*
 
   ios-device-preview:
-    name: Zeta iPhone Sideload Preview
+    name: Zeta iPhone Release
     instance_type: mac_mini_m2
     max_build_duration: 25
     environment:
@@ -47,6 +66,6 @@ workflows:
           test -f "$app/App"
           mkdir -p ipa-staging/Payload
           ditto "$app" ipa-staging/Payload/App.app
-          (cd ipa-staging && ditto -c -k --keepParent Payload ../Zeta-iOS-Unsigned.ipa)
+          (cd ipa-staging && ditto -c -k --keepParent Payload ../Zeta-0.6.14-ios-unsigned.ipa)
     artifacts:
-      - Zeta-iOS-Unsigned.ipa
+      - Zeta-0.6.14-ios-unsigned.ipa
