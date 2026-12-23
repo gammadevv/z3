@@ -1,12 +1,51 @@
 import AVFoundation
 import Capacitor
 import MediaPlayer
+import os
+import WebKit
 import UIKit
 
 final class ZetaViewController: CAPBridgeViewController {
     override func capacitorDidLoad() {
         bridge?.registerPluginInstance(ZetaPlayer())
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("--zeta-smoke-test") {
+            checkInterface()
+        }
+        #endif
     }
+    #if DEBUG
+    private func checkInterface(attempt: Int = 0, openingMusic: Bool = false) {
+        let log = Logger(subsystem: "com.zeta.z3", category: "SimulatorSmoke")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            guard let self, let webView = self.webView else { return }
+            let probe = """
+            JSON.stringify({
+                url: location.href,
+                origin: location.origin,
+                heading: document.querySelector('h1')?.textContent?.trim() ?? '',
+                music: !!document.querySelector('a[href="/music"]'),
+                player: !!document.querySelector('.capsule')
+            })
+            """
+            webView.evaluateJavaScript(probe) { result, _ in
+                let snapshot = result as? String ?? ""
+                if openingMusic && snapshot.contains("/music") && snapshot.contains("\"player\":true") {
+                    log.notice("ZETA_SMOKE_PASS \(snapshot, privacy: .public)")
+                } else if !openingMusic && snapshot.contains("Welcome to Zeta") {
+                    log.notice("ZETA_HOME_PASS \(snapshot, privacy: .public)")
+                    webView.evaluateJavaScript("document.querySelector('a[href=\"/music\"]')?.click()")
+                    self.checkInterface(attempt: 0, openingMusic: true)
+                } else if attempt < 18 {
+                    self.checkInterface(attempt: attempt + 1, openingMusic: openingMusic)
+                } else {
+                    log.error("ZETA_SMOKE_FAIL \(snapshot, privacy: .public)")
+                }
+            }
+        }
+    }
+    #endif
+
 }
 
 @objc(ZetaPlayer)
