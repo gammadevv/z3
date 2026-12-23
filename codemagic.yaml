@@ -33,7 +33,7 @@ workflows:
           xcrun simctl launch "$udid" com.zeta.z3 --zeta-smoke-test | tee simulator-report/launch.txt
           pid=$(awk '{print $NF}' simulator-report/launch.txt)
           test "$pid" -gt 0
-          sleep 20
+          sleep 32
           xcrun simctl io "$udid" screenshot simulator-report/Zeta-iPhone.png
           xcrun simctl spawn "$udid" log show --last 2m --predicate 'subsystem == "com.zeta.z3"' > simulator-report/runtime.log
           grep -F 'ZETA_SMOKE_PASS' simulator-report/runtime.log

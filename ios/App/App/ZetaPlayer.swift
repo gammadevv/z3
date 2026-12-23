@@ -6,10 +6,28 @@ import WebKit
 import UIKit
 
 final class ZetaViewController: CAPBridgeViewController {
+    override func instanceDescriptor() -> InstanceDescriptor {
+        let descriptor = super.instanceDescriptor()
+        descriptor.appStartPath = "/"
+        return descriptor
+    }
+
     override func capacitorDidLoad() {
         bridge?.registerPluginInstance(ZetaPlayer())
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("--zeta-smoke-test") {
+            let diagnostics = """
+            window.__zetaStartupErrors = [];
+            addEventListener('error', event => {
+                window.__zetaStartupErrors.push(event.message || event.target?.src || event.target?.href || 'resource load failed');
+            }, true);
+            addEventListener('unhandledrejection', event => {
+                window.__zetaStartupErrors.push(String(event.reason?.stack || event.reason));
+            });
+            """
+            webView?.configuration.userContentController.addUserScript(
+                WKUserScript(source: diagnostics, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+            )
             checkInterface()
         }
         #endif
@@ -23,6 +41,9 @@ final class ZetaViewController: CAPBridgeViewController {
             JSON.stringify({
                 url: location.href,
                 origin: location.origin,
+                documentURL: document.URL,
+                secure: isSecureContext,
+                errors: window.__zetaStartupErrors?.slice(0, 8),
                 heading: document.querySelector('h1')?.textContent?.trim() ?? '',
                 music: !!document.querySelector('a[href="/music"]'),
                 player: !!document.querySelector('.capsule')
