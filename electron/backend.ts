@@ -42,7 +42,9 @@ function runRoute(name: string, fn: typeof table[string], args: unknown[]) {
     return result;
 }
 
-void managedYtDlp();
+// Updating yt-dlp downloads a large file. At launch it competes with the first
+// song and can stall it, so wait. A track that needs yt-dlp sooner installs it.
+setTimeout(() => void managedYtDlp(), 2 * 60_000);
 
 /**
  * Replace byte views that are windows onto a larger buffer with standalone

@@ -58,7 +58,7 @@ async function installLatest(directory: string, assetName: string): Promise<void
     }
 
     const response = await fetch(`${RELEASE_DOWNLOAD}/${version}/${assetName}`, {
-        signal: AbortSignal.timeout(60_000),
+        signal: AbortSignal.timeout(3 * 60_000),
     });
     if (!response.ok || Number(response.headers.get('content-length')) !== asset.size) {
         throw new Error('Could not download the expected yt-dlp binary.');
