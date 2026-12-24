@@ -14,7 +14,7 @@
     import { toasts } from '$lib/state/toast.svelte';
     import { androidPreferences } from '$lib/state/android.svelte';
     import ScrobblingSettings from '$lib/components/ScrobblingSettings.svelte';
-    import MobileData from "$lib/components/MobileData.svelte";
+    import MusicNetwork from "$lib/components/MusicNetwork.svelte";
     import AudioQualityPicker from '$lib/components/AudioQualityPicker.svelte';
 
     const snapshotDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
@@ -139,7 +139,7 @@
     <section class="group">
         <h2><Icon name="smartphone" /> Android</h2>
         <div class="card rows">
-            <div class="row"><MobileData /></div>
+            <MusicNetwork />
             <div class="row">
                 <div><strong>Haptic feedback</strong><p>A subtle vibration when you tap controls.</p></div>
                 <button class="switch" role="switch" aria-label="Haptic feedback" aria-checked={androidPreferences.haptics}

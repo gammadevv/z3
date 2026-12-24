@@ -172,8 +172,7 @@ async function download(id: string, track?: Song, save = true, quality: AudioQua
             let listener: PluginListenerHandle | undefined;
             try {
                 const destination = await Filesystem.getUri({ directory, path: temp });
-                const media = new URL(audio.url);
-                if (isAndroid && id.startsWith('yt:') && (audio.contentLength || (onPlayable && media.protocol === 'https:' && media.hostname.endsWith('.googlevideo.com') && media.pathname === '/videoplayback'))) {
+                if (isAndroid && id.startsWith('yt:')) {
                     if (onPlayable) {
                         listener = await rangedDownload.addListener('playable', (event) => {
                             if (event.ticket === ticket) onPlayable(`zeta-buffer://audio/${ticket}`, audio.mimetype);

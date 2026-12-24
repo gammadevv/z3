@@ -11,7 +11,10 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URL;
-import javax.net.ssl.HttpsURLConnection;
+import java.util.concurrent.TimeUnit;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.Response;
 
 @androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
 @CapacitorPlugin(name = "ZetaMediaDownload")
@@ -55,15 +58,16 @@ public class ZetaMediaDownloadPlugin extends Plugin {
                 if (key.matches("[0-9a-f-]{36}") && file.getName().endsWith(suffix)) {
                     completed = new File(parent, file.getName().substring(0, file.getName().length() - suffix.length()));
                 }
+                OkHttpClient client = ZetaNetworkPlugin.musicClient(getContext());
                 if (length == 0) {
-                    copyFile(url, file, completed, key, call.getString("userAgent", ""));
+                    copyFile(client, url, file, completed, key, call.getString("userAgent", ""));
                 } else {
                     if (completed != null) transfer = new DownloadingAudioSource.Transfer(file, completed, length);
                     try (FileOutputStream output = new FileOutputStream(destination)) {
                         boolean published = false;
                         for (int offset = 0; offset < length;) {
                             int bytes = Math.min(CHUNK, length - offset);
-                            copyRange(url, offset, bytes, output);
+                            copyRange(client, url, offset, bytes, output);
                             offset += bytes;
                             if (transfer != null) {
                                 transfer.advance(offset);
@@ -94,21 +98,18 @@ public class ZetaMediaDownloadPlugin extends Plugin {
 
     // Use the provider's ordinary full-file response when the catalog has no
     // length. Media3 can start as soon as the response identifies its size.
-    private void copyFile(URL url, File file, File completed, String key, String userAgent) throws Exception {
-        HttpsURLConnection connection = (HttpsURLConnection) url.openConnection();
-        connection.setConnectTimeout(10_000);
-        connection.setReadTimeout(40_000);
-        connection.setRequestProperty("Referer", "https://www.youtube.com/");
-        connection.setRequestProperty("User-Agent", userAgent);
-        connection.setRequestProperty("Accept-Encoding", "identity");
+    private void copyFile(OkHttpClient client, URL url, File file, File completed, String key, String userAgent) throws Exception {
+        Request request = new Request.Builder().url(url).header("Referer", "https://www.youtube.com/")
+                .header("User-Agent", userAgent).header("Accept-Encoding", "identity").build();
         DownloadingAudioSource.Transfer transfer = null;
-        try {
-            int status = connection.getResponseCode();
+        try (Response response = client.newBuilder().readTimeout(40, TimeUnit.SECONDS).build()
+                .newCall(request).execute()) {
+            int status = response.code();
             if (status != 200) throw new IOException("YouTube media returned HTTP " + status + ".");
-            long size = connection.getContentLengthLong();
+            long size = response.body().contentLength();
             if (size > MAX_BYTES) throw new IOException("Audio exceeds the download size limit.");
             if (size > 0 && completed != null) transfer = new DownloadingAudioSource.Transfer(file, completed, size);
-            try (InputStream input = connection.getInputStream(); FileOutputStream output = new FileOutputStream(file)) {
+            try (InputStream input = response.body().byteStream(); FileOutputStream output = new FileOutputStream(file)) {
                 byte[] buffer = new byte[64 * 1024];
                 long written = 0;
                 boolean published = false;
@@ -130,22 +131,16 @@ public class ZetaMediaDownloadPlugin extends Plugin {
         } catch (Exception e) {
             if (transfer != null) transfer.fail();
             throw e;
-        } finally {
-            connection.disconnect();
         }
     }
 
-    private void copyRange(URL base, int offset, int bytes, FileOutputStream output) throws Exception {
-        HttpsURLConnection connection = (HttpsURLConnection) base.openConnection();
-        connection.setInstanceFollowRedirects(true);
-        connection.setConnectTimeout(8000);
-        connection.setReadTimeout(12000);
-        connection.setRequestProperty("Accept-Encoding", "identity");
-        connection.setRequestProperty("Range", "bytes=" + offset + "-" + (offset + bytes - 1));
-        try {
-            int status = connection.getResponseCode();
+    private void copyRange(OkHttpClient client, URL base, int offset, int bytes, FileOutputStream output) throws Exception {
+        Request request = new Request.Builder().url(base).header("Accept-Encoding", "identity")
+                .header("Range", "bytes=" + offset + "-" + (offset + bytes - 1)).build();
+        try (Response response = client.newCall(request).execute()) {
+            int status = response.code();
             if (status != 200 && status != 206) throw new IOException("YouTube media returned HTTP " + status + ".");
-            try (InputStream input = connection.getInputStream()) {
+            try (InputStream input = response.body().byteStream()) {
                 byte[] buffer = new byte[64 * 1024];
                 int remaining = bytes;
                 while (remaining > 0) {
@@ -156,8 +151,6 @@ public class ZetaMediaDownloadPlugin extends Plugin {
                 }
                 if (input.read() != -1) throw new IOException("YouTube did not honor the requested audio range.");
             }
-        } finally {
-            connection.disconnect();
         }
     }
 }

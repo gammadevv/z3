@@ -1,4 +1,6 @@
 import { requestCache } from '../request-cache';
+import { isAndroid } from '../platform';
+import { youtubeHttp } from './youtube-http';
 import { mobileYoutube } from './youtube-network';
 import { CapacitorHttp } from '@capacitor/core';
 import { Song as Saavn } from '@saavn-labs/sdk';
@@ -31,6 +33,12 @@ const nativeFetch: typeof fetch = async (input, init) => {
     const method = init?.method ?? request.method;
     const body = init?.body ?? (method !== 'GET' && method !== 'HEAD' ? await request.clone().text() : undefined);
     return mobileYoutube.request(request.url, method, new Headers(headers), async (url) => {
+        if (isAndroid) {
+            const response = await youtubeHttp.request({ url, method, headers, data: body });
+            return new Response([204, 205, 304].includes(response.status) ? null : response.data, {
+                status: response.status, headers: { 'Content-Type': response.type },
+            });
+        }
         const response = await CapacitorHttp.request({
             url, method, headers, data: body,
             responseType: 'arraybuffer', connectTimeout: 5000, readTimeout: 12_000,

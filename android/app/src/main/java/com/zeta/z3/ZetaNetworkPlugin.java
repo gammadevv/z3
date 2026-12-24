@@ -1,119 +1,122 @@
 package com.zeta.z3;
 
+import android.content.Context;
+import android.content.SharedPreferences;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
-import android.net.NetworkRequest;
-import android.os.Handler;
-import android.os.Looper;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import java.io.IOException;
+import java.net.InetAddress;
+import java.util.Arrays;
+import java.util.Iterator;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import okhttp3.Dns;
+import okhttp3.HttpUrl;
+import okhttp3.MediaType;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.RequestBody;
+import okhttp3.Response;
+import okhttp3.dnsoverhttps.DnsOverHttps;
 
-/** User-selected route for new Zeta connections. Never change the device default. */
 @CapacitorPlugin(name = "ZetaNetwork")
 public class ZetaNetworkPlugin extends Plugin {
-    private final Handler main = new Handler(Looper.getMainLooper());
-    private ConnectivityManager manager;
-    private ConnectivityManager.NetworkCallback cellular;
-    private ConnectivityManager.NetworkCallback monitor;
-    private PluginCall pending;
-    private Network bound;
-    private final Runnable timeout = () -> stop("Mobile data is unavailable. Check your SIM and data settings.");
+    private final ExecutorService requests = Executors.newFixedThreadPool(5);
+    private static Network current;
+    private static OkHttpClient client;
+    private static boolean recovery;
 
-    @Override public void load() {
-        manager = getContext().getSystemService(ConnectivityManager.class);
-    }
-
-    private JSObject state() {
-        return new JSObject().put("enabled", bound != null);
+    private static SharedPreferences prefs(Context context) {
+        return context.getSharedPreferences("music-network", Context.MODE_PRIVATE);
     }
 
     @PluginMethod public void status(PluginCall call) {
-        main.post(() -> call.resolve(state()));
+        SharedPreferences options = prefs(getContext());
+        call.resolve(new JSObject().put("wifiOnly", options.getBoolean("wifiOnly", false))
+                .put("recover", options.getBoolean("recover", true)));
     }
 
-    private boolean vpnActive() {
-        NetworkCapabilities caps = manager.getNetworkCapabilities(manager.getActiveNetwork());
-        return caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN);
+    @PluginMethod public void configure(PluginCall call) {
+        prefs(getContext()).edit().putBoolean("wifiOnly", call.getBoolean("wifiOnly", false))
+                .putBoolean("recover", call.getBoolean("recover", true)).apply();
+        status(call);
     }
 
-    @PluginMethod public void setCellular(PluginCall call) {
-        main.post(() -> {
-            if (!call.getBoolean("enabled", false)) {
-                stop("Canceled");
-                call.resolve(state());
-                return;
-            }
-            if (bound != null) { call.resolve(state()); return; }
-            if (pending != null) { call.reject("Already connecting to mobile data."); return; }
-            pending = call;
+    // Capture the network for a whole transfer, including DNS, redirects and
+    // subsequent byte ranges. A Wi-Fi socket cannot migrate to a cellular SIM.
+    static synchronized OkHttpClient musicClient(Context context) throws IOException {
+        ConnectivityManager manager = context.getSystemService(ConnectivityManager.class);
+        Network active = manager.getActiveNetwork();
+        NetworkCapabilities caps = manager.getNetworkCapabilities(active);
+        if (active == null || caps == null) throw new IOException("No connection available.");
+        boolean wifi = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                && !caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR);
+        SharedPreferences options = prefs(context);
+        if (!wifi && options.getBoolean("wifiOnly", false)) throw new IOException("Connect to Wi-Fi to use YouTube.");
+        boolean recover = wifi && !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+                && options.getBoolean("recover", true);
+        if (client != null && active.equals(current) && recovery == recover) return client;
+
+        Dns system = host -> Arrays.asList(active.getAllByName(host));
+        OkHttpClient.Builder builder = new OkHttpClient.Builder()
+                .socketFactory(active.getSocketFactory()).dns(system)
+                .followSslRedirects(false).connectTimeout(5, TimeUnit.SECONDS)
+                .readTimeout(12, TimeUnit.SECONDS);
+        if (recover) {
+            OkHttpClient resolver = builder.build().newBuilder().callTimeout(5, TimeUnit.SECONDS).build();
+            Dns encrypted = new DnsOverHttps.Builder().client(resolver)
+                    .url(HttpUrl.get("https://cloudflare-dns.com/dns-query"))
+                    .bootstrapDnsHosts(InetAddress.getByName("1.1.1.1"), InetAddress.getByName("1.0.0.1"))
+                    .post(true).build();
+            builder.dns(new MusicDns(system, encrypted));
+        }
+        client = builder.build();
+        current = active;
+        recovery = recover;
+        return client;
+    }
+
+    @PluginMethod public void request(PluginCall call) {
+        requests.execute(() -> {
             try {
-                if (vpnActive()) { stop("Zeta will keep using your VPN."); return; }
-                monitor = new ConnectivityManager.NetworkCallback() {
-                    @Override public void onCapabilitiesChanged(Network network, NetworkCapabilities caps) {
-                        main.post(() -> {
-                            if (monitor == this && caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN))
-                                stop("Zeta will keep using your VPN.");
-                        });
+                HttpUrl url = HttpUrl.get(call.getString("url", ""));
+                String method = call.getString("method", "GET");
+                if (!url.isHttps() || url.port() != 443 || !url.username().isEmpty() || !url.password().isEmpty()
+                        || !MusicDns.catalogHost(url.host()) || !("GET".equals(method) || "POST".equals(method))) {
+                    throw new IOException("Unsupported music request.");
+                }
+                Request.Builder request = new Request.Builder().url(url);
+                JSObject headers = call.getObject("headers", new JSObject());
+                for (Iterator<String> names = headers.keys(); names.hasNext(); ) {
+                    String key = names.next();
+                    if (!key.equalsIgnoreCase("host") && !key.equalsIgnoreCase("content-length")
+                            && !key.equalsIgnoreCase("proxy-authorization") && !key.equalsIgnoreCase("accept-encoding")) {
+                        request.header(key, headers.getString(key, ""));
                     }
-                };
-                manager.registerDefaultNetworkCallback(monitor);
-                cellular = new ConnectivityManager.NetworkCallback() {
-                    @Override public void onCapabilitiesChanged(Network network, NetworkCapabilities caps) {
-                        if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) return;
-                        main.post(() -> {
-                            if (cellular != this || pending == null) return;
-                            if (vpnActive() || !manager.bindProcessToNetwork(network)) {
-                                stop("Android could not switch Zeta to mobile data.");
-                                return;
-                            }
-                            main.removeCallbacks(timeout);
-                            bound = network;
-                            pending.resolve(state());
-                            pending = null;
-                            notifyListeners("change", state());
-                        });
-                    }
-                    @Override public void onLost(Network network) {
-                        main.post(() -> {
-                            if (cellular == this && network.equals(bound)) stop("Mobile data disconnected.");
-                        });
-                    }
-                };
-                manager.requestNetwork(new NetworkRequest.Builder()
-                    .addTransportType(NetworkCapabilities.TRANSPORT_CELLULAR)
-                    .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build(), cellular);
-                main.postDelayed(timeout, 12000);
-            } catch (RuntimeException error) {
-                stop("Android could not request mobile data.");
+                }
+                if ("POST".equals(method)) {
+                    String type = headers.getString("content-type", "application/json");
+                    request.post(RequestBody.create(call.getString("data", ""), MediaType.get(type)));
+                }
+                try (Response response = musicClient(getContext()).newCall(request.build()).execute()) {
+                    call.resolve(new JSObject().put("status", response.code())
+                            .put("type", response.header("Content-Type", ""))
+                            .put("data", response.body().string()));
+                }
+            } catch (Exception error) {
+                call.reject(error.getMessage(), error);
             }
         });
     }
 
-    private void unregister(ConnectivityManager.NetworkCallback callback) {
-        if (callback == null) return;
-        try { manager.unregisterNetworkCallback(callback); }
-        catch (IllegalArgumentException ignored) { /* Request was never registered. */ }
-    }
-
-    private void stop(String reason) {
-        main.removeCallbacks(timeout);
-        if (bound != null) {
-            manager.bindProcessToNetwork(null);
-            bound = null;
-            notifyListeners("change", state());
-        }
-        unregister(cellular);
-        unregister(monitor);
-        cellular = monitor = null;
-        if (pending != null) pending.reject(reason);
-        pending = null;
-    }
-
     @Override protected void handleOnDestroy() {
-        main.post(() -> stop("Zeta closed."));
+        requests.shutdownNow();
     }
 }
