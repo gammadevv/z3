@@ -1,4 +1,5 @@
 import { requestCache } from '../request-cache';
+import { mobileYoutube } from './youtube-network';
 import { CapacitorHttp } from '@capacitor/core';
 import { Song as Saavn } from '@saavn-labs/sdk';
 import { Innertube, Parser, Platform } from 'youtubei.js/web';
@@ -29,18 +30,19 @@ const nativeFetch: typeof fetch = async (input, init) => {
     headers['user-agent'] ??= navigator.userAgent;
     const method = init?.method ?? request.method;
     const body = init?.body ?? (method !== 'GET' && method !== 'HEAD' ? await request.clone().text() : undefined);
-    const response = await CapacitorHttp.request({
-        url: request.url, method, headers, data: body,
-        responseType: 'arraybuffer', connectTimeout: 20_000, readTimeout: 30_000,
-    });
-    // Capacitor returns parsed objects for application/json even when an
-    // arraybuffer was requested; other successful responses are base64.
-    const contentType = Object.entries(response.headers).find(([key]) => key.toLowerCase() === 'content-type')?.[1] ?? '';
-    const bodyData = contentType.includes('application/json') || response.status >= 400
-        ? (typeof response.data === 'string' ? response.data : JSON.stringify(response.data))
-        : Uint8Array.from(atob(response.data as string), (c) => c.charCodeAt(0));
-    return new Response([204, 205, 304].includes(response.status) ? null : bodyData, {
-        status: response.status, headers: response.headers,
+    return mobileYoutube.request(request.url, method, new Headers(headers), async (url) => {
+        const response = await CapacitorHttp.request({
+            url, method, headers, data: body,
+            responseType: 'arraybuffer', connectTimeout: 5000, readTimeout: 12_000,
+        });
+        // Capacitor returns parsed JSON, but base64 for other successful responses.
+        const type = new Headers(response.headers).get('content-type')?.toLowerCase() ?? '';
+        const bodyData = type.includes('application/json') || response.status >= 400
+            ? (typeof response.data === 'string' ? response.data : JSON.stringify(response.data))
+            : Uint8Array.from(atob(response.data as string), (c) => c.charCodeAt(0));
+        return new Response([204, 205, 304].includes(response.status) ? null : bodyData, {
+            status: response.status, headers: response.headers,
+        });
     });
 };
 
@@ -51,8 +53,11 @@ Parser.setParserErrorHandler(() => {});
 let youtubeCatalog: Promise<Innertube> | undefined;
 let youtubePlayer: Promise<Innertube> | undefined;
 
+// Avoid two optional requests to www.youtube.com before the first search.
+const catalogOptions = { fetch: nativeFetch, retrieve_player: false, generate_session_locally: true, retrieve_innertube_config: false };
+
 function yt() {
-    return youtubeCatalog ??= Innertube.create({ fetch: nativeFetch, retrieve_player: false }).catch((error) => {
+    return youtubeCatalog ??= Innertube.create(catalogOptions).catch((error) => {
         youtubeCatalog = undefined;
         throw error;
     });

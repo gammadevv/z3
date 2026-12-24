@@ -14,6 +14,9 @@
     import { toasts } from "$lib/state/toast.svelte";
     import { libraryState } from "$lib/state/library.svelte";
     import { settingsState } from "$lib/state/settings.svelte";
+    import { isAndroid, isMobile } from "$lib/platform";
+    import { filterLibrary, indexLibrary } from "$lib/library-views";
+    import { mobileYoutube } from "$lib/android/youtube-network";
     import { tilt } from "$lib/tilt";
     import type { Playlist } from "$lib/schema";
 
@@ -53,6 +56,11 @@
         }
     }
 
+    const offlineMatches = $derived.by(() => {
+        if (!isMobile || !searchState.error) return [];
+        const downloads = libraryState.playlists.find(list => list.id === "downloads");
+        return filterLibrary(indexLibrary(downloads?.tracks ?? []).entries, searchState.lastQuery, "library");
+    });
     const results = $derived(searchState.results);
     const artists = $derived(searchState.artists);
     const albums = $derived(searchState.albums);
@@ -92,8 +100,19 @@
         <div class="error island">
             <Icon name="circle-alert" />
             <span>{searchState.error}</span>
-            <button class="btn btn-ghost" onclick={() => searchState.run()}>Retry</button>
+            <button class="btn btn-ghost" onclick={() => { mobileYoutube.reset(); void searchState.run(); }}>Retry</button>
+            {#if isMobile}
+                <button class="btn" onclick={() => {
+                    searchState.provider = searchState.provider === "yt" ? "js" : "yt";
+                    search(searchState.lastQuery);
+                }}>Try {searchState.provider === "yt" ? "JioSaavn" : "YouTube Music"}</button>
+                {#if isAndroid}<a class="btn" href="/music/settings">Network settings</a>{/if}
+            {/if}
         </div>
+        {#if offlineMatches.length}
+            <h2 class="section-title">On this device</h2>
+            <TrackList tracks={offlineMatches} onplay={(i) => playTrack(offlineMatches[i])} />
+        {/if}
     {/if}
 
     {#if searchState.loading && !results.length}
@@ -265,7 +284,7 @@
                 </div>
             </section>
         {/if}
-    {:else}
+    {:else if !searchState.error}
         <header class="results-head">
             <span class="kicker"><Icon name="compass" /> Discover</span>
             <h1 class="page-title">Find your sound</h1>
@@ -323,6 +342,7 @@
     }
     .error {
         display: flex;
+        flex-wrap: wrap;
         align-items: center;
         gap: 10px;
         padding: 10px 10px 10px 18px;
@@ -330,7 +350,8 @@
         color: var(--danger);
     }
     .error span {
-        flex: 1;
+        flex: 1 1 180px;
+        overflow-wrap: anywhere;
         color: var(--text);
     }
     .results-grid {
