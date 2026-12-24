@@ -1,7 +1,7 @@
 {
 	"name": "z3",
 	"homepage": "https://gamma.c00l.site/zeta/",
-	"version": "0.6.15",
+	"version": "0.6.16",
 	"type": "module",
 	"main": "dist-electron/main.js",
 	"author": "uukelele <uukelele@proton.me>",

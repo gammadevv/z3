@@ -66,6 +66,6 @@ workflows:
           test -f "$app/App"
           mkdir -p ipa-staging/Payload
           ditto "$app" ipa-staging/Payload/App.app
-          (cd ipa-staging && ditto -c -k --keepParent Payload ../Zeta-0.6.15-ios-unsigned.ipa)
+          (cd ipa-staging && ditto -c -k --keepParent Payload ../Zeta-0.6.16-ios-unsigned.ipa)
     artifacts:
-      - Zeta-0.6.15-ios-unsigned.ipa
+      - Zeta-0.6.16-ios-unsigned.ipa
