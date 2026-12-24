@@ -188,7 +188,7 @@
                         <Slider value={time} max={duration || track.duration || 0} onchange={seek} format={formatTime} label="Playback position" />
                         <span>{formatTime(duration || track.duration || 0)}</span>
                     </div>
-                {:else}<span class="live-tag"><span class="signal-dot" class:on={!paused && !loading}></span> Anomaly FM</span>{/if}
+                {:else}<span class="live-tag"><span class="signal-dot" class:on={!paused && !loading}></span> Live radio</span>{/if}
                 </div>
                 <div class="desktop-tools">
                     {#if !live}

@@ -109,6 +109,7 @@
         <a class="btn" href="/music/library/albums"><Icon name="disc-3" /> Albums</a>
         <a class="btn" href="/music/library/artists"><Icon name="mic-vocal" /> Artists</a>
         <a class="btn" href="/music/library/downloads"><Icon name="download" /> Downloads</a>
+        <a class="btn" href="/music/radio"><Icon name="radio" /> Radio</a>
     </nav>
 
     <div class="toolbar">

@@ -534,39 +534,36 @@ export async function searchMusicSongs(
     const byMatch = query.match(/^(.+?)\s+by\s+(.+)$/i);
     const strippedQuery = byMatch ? `${byMatch[1].trim()} ${byMatch[2].trim()}` : null;
 
-    const toSongs = (response: Awaited<ReturnType<YtMusicLike['search']>>, section: string, legacy: string) =>
-        ytSearchItems(response, section, legacy).map((item) => ytToSong(item, downloaded))
-            .filter((track): track is Song => track !== null);
+    const [songRes, strippedSongRes, videoRes] = await Promise.allSettled([
+        yt.search(query, { type: 'song' }),
+        strippedQuery ? yt.search(strippedQuery, { type: 'song' }) : Promise.resolve(null),
+        yt.search(strippedQuery ?? query, { type: 'video' }),
+    ]);
 
-    const lookup = strippedQuery ?? query;
-    // Return strong song matches immediately. Otherwise include video-only
-    // uploads and the original wording of a "title by artist" query.
-    let primary: Song[] = [];
-    let failed = false;
-    let reason: unknown;
-    try {
-        primary = toSongs(await yt.search(lookup, { type: 'song' }), 'song', 'songs');
-        const tokens = searchTokens(lookup);
-        if (primary.some((song) => {
-            const words = new Set(searchTokens(`${song.title} ${song.artists.map((artist) => artist.name).join(' ')}`));
-            return tokens.every((token) => words.has(token));
-        })) return rankYoutubeSearchSongs(query, primary, []);
-    } catch (error) {
-        failed = true;
-        reason = error;
-    }
-
-    const requests = [yt.search(lookup, { type: 'video' })];
-    if (strippedQuery) requests.push(yt.search(query, { type: 'song' }));
-    const [video, original] = await Promise.allSettled(requests);
-    // A successful empty shelf is a valid result. Only signal an outage when
-    // all the lookups we attempted failed.
-    if (failed && video.status === 'rejected' && original?.status !== 'fulfilled') {
+    // If every request we actually sent failed, YouTube is unreachable: say so
+    // instead of returning [], so callers can fall back to saved songs. The
+    // skipped "title by artist" lookup was never sent, so it doesn't count as a
+    // success. A real search that matches nothing still returns [].
+    const sent = strippedQuery ? [songRes, strippedSongRes, videoRes] : [songRes, videoRes];
+    const failures = sent.filter((res): res is PromiseRejectedResult => res.status === 'rejected');
+    if (failures.length === sent.length) {
+        const reason = failures[0].reason;
         throw reason instanceof Error ? reason : new Error(String(reason));
     }
-    if (original?.status === 'fulfilled') primary.push(...toSongs(original.value, 'song', 'songs'));
-    const videos = video.status === 'fulfilled' ? toSongs(video.value, 'video', 'videos') : [];
-    return rankYoutubeSearchSongs(query, primary, videos);
+
+    const toSongs =(res: PromiseSettledResult<any>, section: string, legacy: string): Song[] =>
+        res.status === 'fulfilled' && res.value
+            ? ytSearchItems(res.value, section, legacy)
+                  .map((item: any) => ytToSong(item, downloaded))
+                  .filter((s: Song | null): s is Song => s !== null)
+            : [];
+
+    const songs = [
+        ...toSongs(strippedSongRes, 'song', 'songs'),
+        ...toSongs(songRes, 'song', 'songs'),
+    ];
+    const videos = toSongs(videoRes, 'video', 'videos');
+    return rankYoutubeSearchSongs(query, songs, videos);
 }
 
 export async function fetchArtistDetails(

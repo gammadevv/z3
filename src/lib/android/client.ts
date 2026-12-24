@@ -1,5 +1,7 @@
 import { isAndroid, isIOS } from '../platform';
-import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
+import { Capacitor, CapacitorHttp, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
+import { anameCatalogUrl, anameLink, parseAnamePage } from '../aname';
+import { isStationPlaylist, mediaType, parseStationUrl, resolveStation, type StationResponse } from '../live-radio';
 import { Directory, Filesystem } from '@capacitor/filesystem';
 import { FileTransfer } from '@capacitor/file-transfer';
 import type { NearbyEndpoint } from '../nearby-pairing';
@@ -224,6 +226,23 @@ export async function importAudio(): Promise<void> {
 
 const iosUpdateStatus = () => ({ current: "", phase: "idle" as const });
 
+// The HTTP bridge buffers whole responses, so ask a live stream only for its
+// headers. Servers that refuse HEAD are left for the native player to judge.
+async function probeStation(url: string): Promise<StationResponse> {
+    const options = { url, connectTimeout: 10_000, readTimeout: 10_000 };
+    if (isStationPlaylist('', url)) {
+        const response = await CapacitorHttp.get({ ...options, responseType: 'text' });
+        if (response.status !== 200) throw new Error(`The station returned HTTP ${response.status}.`);
+        return { type: 'audio/x-mpegurl', text: String(response.data) };
+    }
+    const response = await CapacitorHttp.request({ ...options, method: 'HEAD' })
+        .catch(() => { throw new Error('Could not reach the station. Check the URL and your connection.'); });
+    if (response.status === 404) throw new Error('The station returned HTTP 404.');
+    if (response.status !== 200) return { type: '' };
+    const header = (name: string) => Object.entries(response.headers).find(([key]) => key.toLowerCase() === name)?.[1];
+    return { type: mediaType(header('content-type')), name: header('icy-name') };
+}
+
 export const androidClient: Routes = {
     ...androidScrobbling,
     nearbyListen: () => nearby.listen(),
@@ -274,6 +293,21 @@ export const androidClient: Routes = {
     updateStatus: async () => isIOS ? iosUpdateStatus() : (await import('./updates')).updateRoutes.updateStatus(),
     checkForZetaUpdate: async () => isIOS ? iosUpdateStatus() : (await import('./updates')).updateRoutes.checkForZetaUpdate(),
     applyZetaUpdate: async () => isIOS ? iosUpdateStatus() : (await import('./updates')).updateRoutes.applyZetaUpdate(),
+    radioResolve: async (input) => resolveStation(input, probeStation, true),
+    radioStream: async (url) => parseStationUrl(url, true).href,
+    async radioStop() {},
+    async anameCatalog(search) {
+        const response = await CapacitorHttp.get({
+            url: anameCatalogUrl(search), connectTimeout: 15_000, readTimeout: 15_000,
+            responseType: 'json', disableRedirects: true,
+        });
+        if (response.status !== 200) throw new Error(`Aname returned HTTP ${response.status}`);
+        return parseAnamePage(response.data, search.format);
+    },
+    async openAname(target) {
+        const { Browser } = await import('@capacitor/browser');
+        await Browser.open({ url: anameLink(target) });
+    },
     async openScrobblingLink(url) {
         const target = new URL(url);
         if (target.protocol !== 'https:' || !['www.last.fm', 'last.fm', 'listenbrainz.org'].includes(target.hostname)) throw new Error('Invalid account connection link.');

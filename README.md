@@ -4,6 +4,15 @@ Media for all.
 
 Zeta lets you listen to your playlists and **own** your music, on desktop, Android, and iOS.
 
+## Anime
+
+Choose **Anime** on the welcome screen for TV series, or **Films** inside it for anime films.
+Browse or search [Aname](https://aname.c00l.site/discover), then select a title to
+open it in your browser on desktop or a browser tab on Android. Aname handles
+episode selection, playback and sign-in. Zeta sends the selected format, search
+and page to Aname and loads posters from its artwork providers. If the catalogue
+is unavailable, **Open on Aname** opens the same search directly.
+
 ## Desktop
 
 ```sh
@@ -146,13 +155,12 @@ keeps account sessions and ListenBrainz tokens in private settings on each devic
 Last.fm submissions and now-playing updates work without Pro with the bundled key.
 Home recommendations use Zeta's listening history and saved library.
 
-## Zeta for Discord
+## Radio
 
-The optional Discord bot installs to your Discord account and works in eligible
-servers and DMs. Link a public ListenBrainz username to see what's playing,
-recent listens, and top tracks and artists. Connect the bot and an open Zeta
-player to the same Wayship account for live playback, controls, and lyrics.
-See the [bot setup guide](bot/README.md) for installation and commands.
+Open **Radio** and paste a station's stream link to add it. MP3, AAC and Ogg
+streams work, as do `.m3u` and `.pls` files that point to one. A station's website
+also works when its stream is at a common address. Desktop plays `http://` and
+`https://` stations. Android and iOS play `https://` stations only.
 
 ## Publishing a release
 
@@ -177,8 +185,6 @@ runs separately in Codemagic. The release verifier accepts an optional
 ```sh
 npm run check
 node --experimental-strip-types --test tests/*.test.mjs
-npm --prefix bot ci
-npm --prefix bot test
 npm run build
 npm run android:sync
 ```

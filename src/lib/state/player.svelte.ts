@@ -5,7 +5,7 @@ import { shuffle, isSyncedLyrics, slimSong } from "$lib/utils";
 import { libraryState } from "$lib/state/library.svelte";
 import { getStreamingQuality } from "$lib/audio-quality";
 import { WeakConnection } from "$lib/weak-connection";
-import { ANOMALY_FM_STREAM, anomalyFmTrack, isLiveRadio } from "$lib/live-radio";
+import { isLiveRadio, stationStream } from "$lib/live-radio";
 import { filterPlaylistRecommendations, matchRadioSeed, offlineRadioTracks, rankRecommendationLists } from "$lib/playlist-recommendations";
 
 export interface CacheRecord {
@@ -353,12 +353,6 @@ export function continuePlayback(song: Song, queue: Song[], position: number, pa
         playTrack({ ...song });
         playerState.upNext = queue;
     });
-}
-
-/** Tune the local player without affecting a remote device's transport. */
-export function toggleAnomalyFm() {
-    if (isLiveRadio(playerState.currentTrack?.id)) playerState.paused = !playerState.paused;
-    else playTrack(anomalyFmTrack());
 }
 
 /** Mirror another device's track: no history entry and no local autoplay, since the host decides what plays next. */
@@ -880,9 +874,10 @@ export function loadTrack(track: Song | null, progressive = true): Promise<void>
         cache.set(track.id, hit);
         return Promise.resolve();
     }
-    if (isLiveRadio(track.id)) {
+    const station = stationStream(track.id);
+    if (station) {
         cache.set(track.id, {
-            stream: { data: new Uint8Array(), url: ANOMALY_FM_STREAM, nativeUri: ANOMALY_FM_STREAM, mimetype: 'audio/mpeg' },
+            stream: { data: new Uint8Array(), url: station, nativeUri: station, mimetype: 'audio/mpeg' },
             lyrics: null,
         });
         trimCache();

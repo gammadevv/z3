@@ -4,7 +4,8 @@ import { Readable } from 'node:stream';
 import { net } from 'electron';
 import { AUDIO_OPENING_BYTES, mediaByteRange, trustedAudioUrl } from './media-url';
 
-type Source = { kind: 'local'; path: string } | { kind: 'remote'; url: string; size: number; opening?: Uint8Array };
+type Source = { kind: 'local'; path: string } | { kind: 'remote'; url: string; size: number; opening?: Uint8Array }
+    | { kind: 'radio'; url: string };
 const grants = new Map<string, { source: Source; mimetype: string; until: number }>();
 
 function register(source: Source, mimetype: string) {
@@ -24,6 +25,38 @@ export function registerAudioStream(input: string, mimetype: string, size?: numb
     return register({ kind: 'remote', url: url.href, size, opening }, mimetype);
 }
 
+// One station plays at a time. Electron doesn't reliably cancel a response when
+// its media element goes away, so the player closes the connection itself.
+let radio = new AbortController();
+
+export function stopRadioStream() {
+    radio.abort();
+}
+
+export function registerRadioStream(url: string) {
+    stopRadioStream();
+    radio = new AbortController();
+    return register({ kind: 'radio', url }, 'audio/mpeg');
+}
+
+// Live streams have no length or ranges, so pass the station through as it arrives.
+async function serveRadio(url: string): Promise<Response> {
+    const { signal } = radio;
+    if (signal.aborted) return new Response(null, { status: 404 });
+    const station = await net.fetch(url, { credentials: 'omit', cache: 'no-store', signal }).catch(() => null);
+    if (!station?.ok || !station.body) {
+        stopRadioStream();
+        return new Response(null, { status: 502 });
+    }
+    return new Response(station.body, { headers: {
+        'Content-Type': station.headers.get('content-type') || 'audio/mpeg',
+        'Cache-Control': 'no-store',
+        'Access-Control-Allow-Origin': '*',
+        'Content-Security-Policy': "default-src 'none'",
+        'X-Content-Type-Options': 'nosniff',
+    } });
+}
+
 export async function serveAudioStream(request: Request): Promise<Response> {
     const { protocol, hostname, pathname } = new URL(request.url);
     if (protocol !== 'zeta-media:' || hostname !== 'audio' || !/^\/[0-9a-f-]{36}$/.test(pathname)) {
@@ -33,6 +66,7 @@ export async function serveAudioStream(request: Request): Promise<Response> {
     const grant = grants.get(pathname.slice(1));
     if (!grant || grant.until < Date.now()) return new Response(null, { status: 404 });
     const source = grant.source;
+    if (source.kind === 'radio') return serveRadio(source.url);
     const file = source.kind === 'local' ? await open(source.path, 'r').catch(() => null) : null;
     const size = source.kind === 'remote' ? source.size : (await file?.stat().catch(() => null))?.size;
     if (!size) {

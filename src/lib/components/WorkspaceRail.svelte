@@ -13,6 +13,7 @@
         ['/music/library/albums', 'disc-3', 'Albums'],
         ['/music/library/artists', 'mic-vocal', 'Artists'],
         ['/music/library/downloads', 'download', 'Downloads'],
+        ['/music/radio', 'radio', 'Radio'],
         ['/music/stats', 'chart-no-axes-column', 'Listening stats'],
     ];
     const path = $derived(page.url.pathname);

@@ -59,7 +59,7 @@
         airplaySetVolume,
         handoffToAirPlay,
     } from '$lib/state/airplay.svelte';
-    import { ANOMALY_FM_STREAM, ANOMALY_FM_URL, isLiveRadio } from '$lib/live-radio';
+    import { isLiveRadio, stationStream } from '$lib/live-radio';
     import { listeningActivity } from '$lib/discord-presence';
 
     let audio = $state<HTMLAudioElement>();
@@ -184,15 +184,19 @@
 
     $effect(() => {
         const element = radioAudio;
-        if (!element || !liveRadio || playerState.paused || playerState.stream?.url !== ANOMALY_FM_STREAM) return;
+        const station = stationStream(playerState.currentTrack?.id);
+        if (!element || !station || playerState.paused || playerState.stream?.url !== station) return;
         playerState.isLoading = true;
         let stopped = false;
-        // Each tune reconnects to the station's live edge.
-        element.src = ANOMALY_FM_STREAM + '?t=' + Date.now();
         const timer = setTimeout(() => {
             if (!stopped) failLiveRadio('The station did not respond. Try tuning in again.');
         }, 15_000);
-        void element.play().then(() => {
+        // Each tune reconnects to the station's live edge.
+        void client.radioStream(station).then((source) => {
+            if (stopped) return;
+            element.src = source;
+            return element.play();
+        }).then(() => {
             if (!stopped) liveRadioReady();
         }).catch(() => {
             if (!stopped) failLiveRadio('Could not connect to the station. Try tuning in again.');
@@ -203,6 +207,7 @@
             element.pause();
             element.removeAttribute('src');
             element.load();
+            void client.radioStop().catch(() => {});
         };
     });
 
@@ -328,7 +333,7 @@
             return;
         }
         if (isLiveRadio(track.id)) {
-            failLiveRadio('Could not play Anomaly FM. Try tuning in again.');
+            failLiveRadio('Could not play this station. Try tuning in again.');
             return;
         }
 
@@ -447,7 +452,7 @@
 
     // Preload whatever is up next (reactive: follows shuffle/queue changes).
     $effect(() => {
-        const upcoming = getUpcomingTracks(2);
+        const upcoming = getUpcomingTracks();
         if (playerState.isLoading || playerState.paused || liveRadio || readyTrackId !== playerState.currentTrack?.id) return;
         let stale = false;
         async function preload() {
@@ -521,7 +526,7 @@
     /* -------------------------------- MPRIS ------------------------------- */
 
     function trackUrl(track: Song): string | undefined {
-        if (isLiveRadio(track.id)) return ANOMALY_FM_URL;
+        if (isLiveRadio(track.id)) return undefined;
         if (track.id.startsWith("yt:")) return `https://music.youtube.com/watch?v=${track.id.slice(3)}`;
         return undefined;
     }
@@ -848,7 +853,7 @@
     crossorigin="anonymous"
     preload="none"
     onended={onEnded}
-    onerror={() => failLiveRadio("Anomaly FM is unavailable. Try tuning in again.")}
+    onerror={() => failLiveRadio("This station is unavailable. Try tuning in again.")}
 ></audio>
 {:else}
 <audio

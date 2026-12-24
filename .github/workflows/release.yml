@@ -46,8 +46,6 @@ jobs:
       - run: npm ci
       - run: npm run check
       - run: node --experimental-strip-types --test tests/*.test.mjs
-      - run: npm --prefix bot ci
-      - run: npm --prefix bot test
 
   # All publishers upload into one draft; users only see the complete release.
   prepare-release:

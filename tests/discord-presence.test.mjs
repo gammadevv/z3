@@ -8,7 +8,7 @@ test('Zeta listening activity includes art, metadata and both progress timestamp
         title: 'Nightwork', artist: 'Soft Focus', album: 'Glassworks', cover: 'https://example.com/cover.png',
         duration: 185, position: 52, now: 500_000,
     });
-    assert.equal(activity.name, 'Zeta');
+    assert.equal(activity.name, 'Nightwork');
     assert.equal(activity.type, 2);
     assert.equal(activity.statusDisplayType, 0);
     assert.equal(activity.details, 'Nightwork');
@@ -27,7 +27,7 @@ test('live streams and unknown durations avoid artificial countdowns and local c
     }
 });
 
-test('desktop Discord IPC keeps the listening label, external art and progress range', async () => {
+test('desktop Discord IPC shows the song as the listening label, external art and progress range', async () => {
     const cover = 'https://example.com/cover.png';
     const activity = listeningActivity({
         title: 'Nightwork', artist: 'Soft Focus', cover, duration: 185, position: 52, now: 500_000,
@@ -35,7 +35,7 @@ test('desktop Discord IPC keeps the listening label, external art and progress r
     await ClientUser.prototype.setActivity.call({ client: {
         request: async (command, { activity: payload }) => {
             assert.equal(command, 'SET_ACTIVITY');
-            assert.equal(payload.name, 'Zeta');
+            assert.equal(payload.name, 'Nightwork');
             assert.equal(payload.type, 2);
             assert.equal(payload.status_display_type, 0);
             assert.equal(payload.assets.large_image, cover);

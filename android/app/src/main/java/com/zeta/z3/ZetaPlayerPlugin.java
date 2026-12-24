@@ -30,7 +30,7 @@ import java.util.function.Consumer;
 
 @CapacitorPlugin(name = "ZetaPlayer")
 public class ZetaPlayerPlugin extends Plugin {
-    private static final String ANOMALY_STATION_ID = "live:anomaly-fm";
+    private static final String STATION_PREFIX = "live:";
     private static volatile ZetaPlayerPlugin onlineBridge;
     private static final AtomicReference<String> pendingWidgetCommand = new AtomicReference<>();
     private final ConcurrentHashMap<String, SettableFuture<String>> onlineRequests = new ConcurrentHashMap<>();
@@ -225,11 +225,11 @@ public class ZetaPlayerPlugin extends Plugin {
     public void setSource(PluginCall call) {
         String uri = call.getString("uri");
         String id = call.getString("id", uri);
-        // Only Zeta's built-in station may use a network source through this bridge.
-        boolean station = ANOMALY_STATION_ID.equals(id) && "https://anomaly.fm/radio".equals(uri);
+        // Only a radio station the listener added may use a network source through this bridge.
+        boolean station = id != null && id.startsWith(STATION_PREFIX) && uri != null && uri.startsWith("https://");
         boolean downloading = uri != null && DownloadingAudioSource.find(Uri.parse(uri)) != null;
         if (!station && !downloading && (uri == null || !uri.startsWith("file://"))) {
-            call.reject("Choose a local audio file or a supported live station.");
+            call.reject("Choose a local audio file or an https radio station.");
             return;
         }
         run(call, player -> {
@@ -252,7 +252,7 @@ public class ZetaPlayerPlugin extends Plugin {
         run(call, player -> {
             boolean paused = call.getBoolean("paused", true);
             MediaItem item = player.getCurrentMediaItem();
-            if (!paused && item != null && ANOMALY_STATION_ID.equals(item.mediaId) && player.getPlaybackState() == Player.STATE_IDLE) {
+            if (!paused && item != null && item.mediaId.startsWith(STATION_PREFIX) && player.getPlaybackState() == Player.STATE_IDLE) {
                 player.prepare();
             }
             player.setPlayWhenReady(!paused);

@@ -2,10 +2,7 @@ import { browser } from '$app/environment';
 import { CapacitorHttp, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 import { client } from '$lib/ephaptic';
 import { isAndroid, isIOS } from '$lib/platform';
-import { DISCORD_PEER_PREFIX, DISCORD_PROTOCOL, DiscordRequests } from '$lib/wayship-discord';
 import { canAutoSyncWayshipPeer, nextWayshipRetry, WayshipHttpError, WayshipSignalInbox, type WayshipLinkMode } from '$lib/wayship-recovery';
-import { runDiscordCommand } from './discord-remote.svelte';
-import { discordVoice } from './discord-voice.svelte';
 import { deviceTransfers } from './device-transfer.svelte';
 import type { TransferKind } from '$lib/playback-transfer';
 import { peers } from './peers.svelte';
@@ -117,7 +114,6 @@ class WayshipState {
     private timer: ReturnType<typeof setInterval> | undefined;
     private session: WayshipSession | undefined;
     private ws: WebSocket | null = null;
-    private discordRequests = new DiscordRequests();
 
     readonly connected = $derived(this.token.startsWith('wsa_'));
     diagnostics = $state<string[]>([]);
@@ -388,7 +384,7 @@ class WayshipState {
             }),
         });
         session.controller.signal.throwIfAborted();
-        this.onlinePeers = out.peers.filter((p) => p.peer_id !== this.peerId && !p.peer_id.startsWith(DISCORD_PEER_PREFIX));
+        this.onlinePeers = out.peers.filter((p) => p.peer_id !== this.peerId);
         this.log('announce', { self: this.peerId, peers: this.onlinePeers.map((peer) => ({ id: peer.peer_id, name: peer.device_name })) });
         if (out.ice_servers?.length) this.iceServers = out.ice_servers;
 
@@ -427,13 +423,6 @@ class WayshipState {
     }) {
         if (session.controller.signal.aborted || !ev || typeof ev.from_peer !== 'string' || ev.from_peer === this.peerId) return;
         if (ev.to_peer && ev.to_peer !== this.peerId) return;
-
-        if (ev.from_peer.startsWith(DISCORD_PEER_PREFIX)) {
-            if (ev.kind === 'signal' && ev.signal_kind === 'data' && ev.to_peer === this.peerId) {
-                void this.handleDiscordRequest(session, ev.from_peer, ev.payload);
-            }
-            return;
-        }
 
         if (ev.kind === 'join' || ev.kind === 'heartbeat') {
             const existing = this.onlinePeers.find((p) => p.peer_id === ev.from_peer);
@@ -478,23 +467,6 @@ class WayshipState {
                 this.peerId,
             ).catch((error) => this.log('signal handling failed', { error: String(error) }));
         }
-    }
-
-    private async handleDiscordRequest(session: WayshipSession, fromPeer: string, payload: unknown) {
-        if (!this.connected) return;
-        const request = this.discordRequests.accept(fromPeer, payload);
-        if (!request) return;
-        const peerId = this.peerId;
-        const isCurrent = () => !session.controller.signal.aborted && this.peerId === peerId && request.expiresAt > Date.now();
-        const result = await runDiscordCommand(request, isCurrent).catch(() => ({
-            ok: false, error: 'Zeta could not complete this request. Try again in the player.',
-        }));
-        if (!isCurrent()) return;
-        await this.sendSignal(fromPeer, 'data', {
-            protocol: DISCORD_PROTOCOL,
-            requestId: request.requestId,
-            ...result,
-        }, session).catch(() => {});
     }
 
     async sendSignal(toPeer: string, kind: 'offer' | 'answer' | 'ice' | 'data', payload: unknown, session = this.session) {
@@ -578,7 +550,6 @@ class WayshipState {
         const prevPeerId = this.peerId;
         this.stopSession();
         setAndroidBackground(false);
-        discordVoice.stop();
         if (notifyServer && prevToken.startsWith('wsa_')) {
             void fetch(`${WAYSHIP_API}/peers/leave`, {
                 method: 'POST',

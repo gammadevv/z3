@@ -4,6 +4,7 @@ import { takeTrackLink } from '../lib/track-links';
 import { minimizeWindow, setTrayMinimize } from '../lib/window-tray';
 import { readFile, stat } from 'node:fs/promises';
 import { MAX_BACKUP_BYTES } from '../../src/lib/zeta-backup';
+import { anameCatalogUrl, anameLink, parseAnamePage, type AnameQuery } from '../../src/lib/aname';
 
 import type { routes as MusicRoutes } from './music';
 import { routes as mpris } from './mpris';
@@ -12,6 +13,7 @@ import { updateRoutes } from '../lib/updates';
 import { nearbyRoutes } from '../lib/nearby';
 import { wayshipRoutes } from '../lib/wayship';
 import { airplayRoutes, airplayShareStream } from '../lib/airplay';
+import { radioRoutes } from '../lib/radio';
 import { registerAudioStream, registerLocalAudio, serveAudioStream } from '../lib/media-protocol';
 
 import { Client, type SetActivity, type SetActivityResponse } from '@xhayper/discord-rpc';
@@ -413,8 +415,18 @@ export const routes = {
     ...nearbyRoutes,
     ...wayshipRoutes,
     ...airplayRoutes,
+    ...radioRoutes,
     airplayShareStream(url: string) {
         return airplayShareStream(url, serveAudioStream);
+    },
+    async anameCatalog(search: AnameQuery) {
+        const response = await fetch(anameCatalogUrl(search), { signal: AbortSignal.timeout(15_000), redirect: 'error' });
+        if (!response.ok) throw new Error(`Aname returned HTTP ${response.status}`);
+        return parseAnamePage(await response.json(), search.format);
+    },
+    async openAname(target: string | AnameQuery): Promise<void> {
+        const { shell } = await import('electron');
+        await shell.openExternal(anameLink(target));
     },
     async openScrobblingLink(url: string): Promise<void> {
         const target = new URL(url);

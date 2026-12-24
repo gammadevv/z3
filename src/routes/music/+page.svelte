@@ -9,7 +9,6 @@
     import Icon from "$lib/components/Icon.svelte";
     import Cover from "$lib/components/Cover.svelte";
     import MediaCard from "$lib/components/MediaCard.svelte";
-    import LiveRadio from "$lib/components/LiveRadio.svelte";
     import { isLiveRadio } from "$lib/live-radio";
     import ArtistLinks from "$lib/components/ArtistLinks.svelte";
     import { client } from "$lib/ephaptic";
@@ -619,7 +618,6 @@
         </section>
     {/if}
 
-    <div class="section"><LiveRadio home /></div>
 </div>
 
 <style>
