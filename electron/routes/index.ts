@@ -1,4 +1,7 @@
-import { BrowserWindow, dialog, screen } from 'electron';
+import { app, BrowserWindow, dialog, screen } from 'electron';
+import { resolve } from 'node:path';
+import { takeTrackLink } from '../lib/track-links';
+import { minimizeWindow, setTrayMinimize } from '../lib/window-tray';
 import { readFile, stat } from 'node:fs/promises';
 import { MAX_BACKUP_BYTES } from '../../src/lib/zeta-backup';
 
@@ -8,7 +11,8 @@ import { callBackend } from '../lib/backend';
 import { updateRoutes } from '../lib/updates';
 import { nearbyRoutes } from '../lib/nearby';
 import { wayshipRoutes } from '../lib/wayship';
-import { airplayRoutes } from '../lib/airplay';
+import { airplayRoutes, airplayShareStream } from '../lib/airplay';
+import { registerAudioStream, registerLocalAudio, serveAudioStream } from '../lib/media-protocol';
 
 import { Client, type SetActivity, type SetActivityResponse } from '@xhayper/discord-rpc';
 
@@ -20,11 +24,12 @@ import { Client, type SetActivity, type SetActivityResponse } from '@xhayper/dis
 type Music = typeof MusicRoutes;
 
 const MUSIC_ROUTES = [
-    'scrobbleStatus', 'scrobbleTaste', 'scrobbleSimilarArtists', 'scrobbleLastfmStart', 'scrobbleLastfmFinish', 'scrobbleListenbrainzConnect',
+    'scrobbleStatus', 'scrobbleLastfmStart', 'scrobbleLastfmFinish', 'scrobbleListenbrainzConnect',
     'scrobbleSetEnabled', 'scrobbleDisconnect', 'scrobbleNowPlaying', 'scrobbleSubmit', 'scrobbleRetry',
     'musicLyrics',
     'musicSearchSuggestions',
     'musicSearch',
+    'musicTrack',
     'musicSearchExtras',
     'musicSearchPlaylists',
     'musicSearchAlbums',
@@ -34,13 +39,18 @@ const MUSIC_ROUTES = [
     'musicArtistSongs',
     'musicCollection',
     'musicStream',
+    'musicPreparePlayback',
     'musicStorage',
+    'musicOfflineTracks',
     'musicRemoveDownload',
     'musicClearCache',
     'zetaBackupBytes',
     'zetaImportBytes',
+    'zetaUndoImportTime',
+    'zetaUndoImport',
     'musicLoadLibrary',
     'musicPlaylistCreate',
+    'musicPlaylistSave',
     'musicPlaylistRename',
     'musicPlaylistDelete',
     'musicPlaylistReorder',
@@ -61,6 +71,7 @@ const MUSIC_ROUTES = [
     'muzzaImportFrom',
     'm3uImportFrom',
     'spotifyPlaylistImportFrom',
+    'spotifyPlaylistImportUrl',
     'youtubePlaylistImport',
     'statsRecordEvent',
     'statsSummary',
@@ -215,8 +226,14 @@ let resizing: { edge: string; from: ReturnType<BrowserWindow['getBounds']>; star
     null;
 
 const windowChrome = {
+    async windowSetMinimizeToTray(enabled: boolean): Promise<boolean> {
+        return setTrayMinimize(enabled === true, resolve(app.getAppPath(), process.env.VITE_DEV_SERVER_URL ? 'static/zeta.png' : 'build/zeta.png'));
+    },
+    async windowTakeTrackLink(): Promise<string | null> {
+        return takeTrackLink();
+    },
     async windowMinimize(): Promise<void> {
-        appWindow()?.minimize();
+        minimizeWindow(appWindow());
     },
     async windowMaximizeToggle(): Promise<boolean> {
         const win = appWindow();
@@ -396,6 +413,9 @@ export const routes = {
     ...nearbyRoutes,
     ...wayshipRoutes,
     ...airplayRoutes,
+    airplayShareStream(url: string) {
+        return airplayShareStream(url, serveAudioStream);
+    },
     async openScrobblingLink(url: string): Promise<void> {
         const target = new URL(url);
         if (target.protocol !== 'https:' || !['www.last.fm', 'last.fm', 'listenbrainz.org'].includes(target.hostname)) throw new Error('Invalid account connection link.');
@@ -436,6 +456,16 @@ export const routes = {
         return await rpc.user.setActivity(activity);
     },
     ...music,
+    async musicStream(...args: Parameters<Music['musicStream']>) {
+        const stream = await music.musicStream(...args);
+        if (stream.localAudioPath) {
+            return { data: stream.data, mimetype: stream.mimetype, savedToDisk: true, url: registerLocalAudio(stream.localAudioPath, stream.mimetype) };
+        }
+        if (!stream.url) return stream;
+        const url = registerAudioStream(stream.url, stream.mimetype, stream.mediaLength, stream.opening);
+        if (!url) return music.musicStream(args[0], args[1], args[2], args[3], args[4], false);
+        return { data: stream.data, mimetype: stream.mimetype, url };
+    },
     ...dialogs,
     ...mpris,
 };
